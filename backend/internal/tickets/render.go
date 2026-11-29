@@ -110,7 +110,7 @@ func Render(d Doc) ([]byte, error) {
 
 	p := &pdf{}
 	p.g.Start(gopdf.Config{PageSize: *gopdf.PageSizeA5})
-	p.g.SetInfo(gopdf.PdfInfo{Title: d.EventTitle + " ticket " + fmt.Sprint(d.Ordinal), Creator: "Kacheem Comms"})
+	p.g.SetInfo(gopdf.PdfInfo{Title: d.EventTitle + " ticket " + fmt.Sprint(d.Ordinal), Creator: "Kachim Comms"})
 	p.g.AddPage()
 	p.check(p.g.AddTTFFontData("regular", fontRegular))
 	p.check(p.g.AddTTFFontData("bold", fontBold))

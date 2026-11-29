@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/pgtest"
 )
 
 var ctx = context.Background()

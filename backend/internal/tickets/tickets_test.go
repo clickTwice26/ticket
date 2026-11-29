@@ -17,10 +17,10 @@ import (
 	gozxingqr "github.com/makiuchi-d/gozxing/qrcode"
 	"github.com/skip2/go-qrcode"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/sealbox"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/sealbox"
 )
 
 var ctx = context.Background()
@@ -133,7 +133,7 @@ func TestIssueCreatesOneTicketPerPlaceOnce(t *testing.T) {
 }
 
 func doc() Doc {
-	return Doc{Organizer: "Kacheem Comms", EventTitle: "Kacheem Live", StartsAt: time.Date(2027, 2, 14, 13, 30, 0, 0, time.UTC),
+	return Doc{Organizer: "Kachim Comms", EventTitle: "Kachim Live", StartsAt: time.Date(2027, 2, 14, 13, 30, 0, 0, time.UTC),
 		TimeZone: "Asia/Dhaka", Venue: "Test Hall, Dhaka", TicketType: "General admission", Ordinal: 2, Of: 3,
 		OrderRef: "AB12C-DE34F", FallbackCode: "7K2Q-HM9X-4DAB-T0RE-Q", QRContent: "https://gate.example.org/scan#" + NewCredential()}
 }

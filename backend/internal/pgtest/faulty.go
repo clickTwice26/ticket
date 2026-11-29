@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 // ErrInjected is the error a Faulty DB returns on its chosen call.

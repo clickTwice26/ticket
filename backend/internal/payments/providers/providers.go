@@ -2,12 +2,12 @@
 package providers
 
 import (
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/payments/bkash"
-	"kacheem/backend/internal/payments/fakegw"
-	"kacheem/backend/internal/payments/paystation"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/payments/bkash"
+	"kachim/backend/internal/payments/fakegw"
+	"kachim/backend/internal/payments/paystation"
 )
 
 // New returns the gateway named by cfg. publicOrigin is where the fake

@@ -12,6 +12,6 @@ describe('RootLayout', () => {
 
   it('extends under the safe area and sets a title', () => {
     expect(viewport.viewportFit).toBe('cover');
-    expect(metadata.title).toMatch(/Kacheem Comms/);
+    expect(metadata.title).toMatch(/Kachim Comms/);
   });
 });

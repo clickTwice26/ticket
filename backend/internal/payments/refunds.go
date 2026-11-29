@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 // maxRefundBackoff caps the wait between refund tries.

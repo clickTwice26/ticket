@@ -7,9 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/outbox"
-	"kacheem/backend/internal/sealbox"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/outbox"
+	"kachim/backend/internal/sealbox"
 )
 
 // Issuer creates and opens ticket credentials.

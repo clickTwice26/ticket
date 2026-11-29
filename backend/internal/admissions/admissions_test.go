@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/postgres"
-	"kacheem/backend/internal/sealbox"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/postgres"
+	"kachim/backend/internal/sealbox"
+	"kachim/backend/internal/tickets"
 )
 
 var ctx = context.Background()

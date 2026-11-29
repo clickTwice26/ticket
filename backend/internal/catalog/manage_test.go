@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 var sys = audit.Actor{Kind: "system"}
@@ -52,7 +52,7 @@ func TestSetCapacityRedistributesAndRespectsCommitted(t *testing.T) {
 func details() catalog.Details {
 	start := time.Date(2027, 2, 14, 13, 30, 0, 0, time.UTC)
 	doors := start.Add(-time.Hour)
-	return catalog.Details{Title: "Renamed", Organizer: "Kacheem Comms", VenueName: "Hall", VenueAddress: "Dhaka",
+	return catalog.Details{Title: "Renamed", Organizer: "Kachim Comms", VenueName: "Hall", VenueAddress: "Dhaka",
 		Description: "D", StartsAt: start, DoorsAt: &doors, TimeZone: "Asia/Dhaka",
 		SaleOpensAt: start.Add(-30 * 24 * time.Hour), SaleClosesAt: start.Add(-2 * time.Hour),
 		MaxPerOrder: 6, MinAge: 18, PriceMinor: 200000, FeeMinor: 6000}

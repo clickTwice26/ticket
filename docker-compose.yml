@@ -1,6 +1,6 @@
 # Local development and CI only. Staging and production run PostgreSQL and
 # Redis directly on their VPSs (Patroni / Sentinel); see the build plan, section 3.
-name: kacheem
+name: kachim
 
 services:
   db:

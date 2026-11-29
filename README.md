@@ -1,4 +1,4 @@
-# Kacheem Comms ticketing
+# Kachim Comms ticketing
 
 Buyer site, organizer dashboard and gate scanner for one concert. Next.js
 static exports (`web/buyer`, `web/staff`), a Go API and worker (`backend/`),

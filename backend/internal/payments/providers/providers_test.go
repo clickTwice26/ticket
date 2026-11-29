@@ -3,10 +3,10 @@ package providers
 import (
 	"testing"
 
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/payments/bkash"
-	"kacheem/backend/internal/payments/fakegw"
-	"kacheem/backend/internal/payments/paystation"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/payments/bkash"
+	"kachim/backend/internal/payments/fakegw"
+	"kachim/backend/internal/payments/paystation"
 )
 
 func TestNew(t *testing.T) {

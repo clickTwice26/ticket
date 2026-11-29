@@ -16,7 +16,7 @@ function pickup(ts) {
       {
         ref: 'AB12C-DE34F',
         status: 'paid',
-        event: { title: 'Kacheem Live', starts_at: '2027-02-14T13:30:00Z', time_zone: 'Asia/Dhaka' },
+        event: { title: 'Kachim Live', starts_at: '2027-02-14T13:30:00Z', time_zone: 'Asia/Dhaka' },
         tickets: ts,
       },
     ],
@@ -35,7 +35,7 @@ describe('PickupView', () => {
     exchangePickup.mockResolvedValue(pickup(tickets(3)));
     render(<PickupView />);
     expect(screen.getByText('Loading your tickets…')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Kacheem Live' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Kachim Live' })).toBeInTheDocument();
     expect(exchangePickup).toHaveBeenCalledWith('s3cret');
     expect(window.location.hash).toBe('');
     const links = screen.getAllByRole('link', { name: 'Download PDF' });

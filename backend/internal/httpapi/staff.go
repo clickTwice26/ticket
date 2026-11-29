@@ -10,19 +10,19 @@ import (
 
 	"github.com/alexedwards/scs/v2"
 
-	"kacheem/backend/internal/admissions"
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/fulfil"
-	"kacheem/backend/internal/ops"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/publish"
-	"kacheem/backend/internal/session"
-	"kacheem/backend/internal/staffauth"
-	"kacheem/backend/internal/ticketops"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/admissions"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/fulfil"
+	"kachim/backend/internal/ops"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/publish"
+	"kachim/backend/internal/session"
+	"kachim/backend/internal/staffauth"
+	"kachim/backend/internal/ticketops"
+	"kachim/backend/internal/tickets"
 )
 
 // StaffDeps are the collaborators of the staff API (VPN-only listener).

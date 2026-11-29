@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/dbx"
 )
 
 // BelowCommittedError means a capacity change would drop below the places

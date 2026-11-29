@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 func TestPoolIsMigratedAndCreateEventSeedsShards(t *testing.T) {

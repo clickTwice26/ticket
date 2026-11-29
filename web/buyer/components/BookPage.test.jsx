@@ -19,7 +19,7 @@ describe('BookPage', () => {
     loadEvent.mockResolvedValue(snapshot);
     render(<BookPage />);
     expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'true');
-    expect(await screen.findByRole('heading', { name: 'Tickets for Kacheem Live' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Tickets for Kachim Live' })).toBeInTheDocument();
     expect(screen.getByLabelText('Purchaser name')).toBeInTheDocument();
     expect(screen.getByRole('main')).not.toHaveAttribute('aria-busy');
   });

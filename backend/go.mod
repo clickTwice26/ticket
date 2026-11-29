@@ -1,4 +1,4 @@
-module kacheem/backend
+module kachim/backend
 
 go 1.27.4
 

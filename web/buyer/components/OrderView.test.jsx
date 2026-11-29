@@ -38,7 +38,7 @@ describe('OrderView', () => {
     render(<OrderView getRef={ref} />);
     expect(screen.getByText('Loading your order…')).toBeInTheDocument();
     expect(await screen.findByRole('timer')).toHaveTextContent(/held for 10:00, until \d\d:\d\d.*Complete payment/);
-    expect(screen.getByText(/Kacheem Live, Sunday,? 14 February 2027/)).toBeInTheDocument();
+    expect(screen.getByText(/Kachim Live, Sunday,? 14 February 2027/)).toBeInTheDocument();
     expect(screen.getByText(/3 × .*1,550\.00/)).toBeInTheDocument();
     expect(screen.getByText('Nusrat Jahan, nusrat@example.com, +8801711000000')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Pay .*4,650\.00/ })).toBeEnabled();

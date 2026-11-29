@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"time"
 
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/dbx"
 )
 
 // Attachment is one file on an email.

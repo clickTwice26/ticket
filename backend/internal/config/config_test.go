@@ -37,8 +37,8 @@ func fullAPIEnv() map[string]string {
 	return map[string]string{
 		"DATABASE_URL":       "postgres://db/tickets",
 		"REDIS_URL":          "redis://redis:6379/0",
-		"API_PUBLIC_LISTEN":  "unix:/run/kacheem/public.sock",
-		"API_STAFF_LISTEN":   "unix:/run/kacheem/staff.sock",
+		"API_PUBLIC_LISTEN":  "unix:/run/kachim/public.sock",
+		"API_STAFF_LISTEN":   "unix:/run/kachim/staff.sock",
 		"PUBLIC_ORIGIN":      "https://tickets.example.org",
 		"PAYMENT_PROVIDER":   "fake",
 		"SHUTDOWN_TIMEOUT":   "7s",
@@ -66,8 +66,8 @@ func TestLoadAPIReadsEveryField(t *testing.T) {
 	want := API{
 		DatabaseURL:     "postgres://db/tickets",
 		RedisURL:        "redis://redis:6379/0",
-		PublicListen:    "unix:/run/kacheem/public.sock",
-		StaffListen:     "unix:/run/kacheem/staff.sock",
+		PublicListen:    "unix:/run/kachim/public.sock",
+		StaffListen:     "unix:/run/kachim/staff.sock",
 		PublicOrigin:    "https://tickets.example.org",
 		ShutdownTimeout: 7 * time.Second,
 		Payment:         Payment{Provider: "fake"},
@@ -188,7 +188,7 @@ func TestPaymentProviders(t *testing.T) {
 
 func TestDeliveryConfig(t *testing.T) {
 	cfg, err := LoadWorker(env(workerEnv(map[string]string{"EMAIL_PROVIDER": "smtp", "SMTP_ADDR": "smtp.example.org:587",
-		"EMAIL_FROM": "Kacheem Tickets <tickets@example.org>", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "p"})))
+		"EMAIL_FROM": "Kachim Tickets <tickets@example.org>", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "p"})))
 	d := cfg.Delivery
 	if err != nil || d.SMTPAddr != "smtp.example.org:587" || d.EmailFrom == "" || d.SMTPUsername != "u" || d.SMTPPassword != "p" ||
 		cfg.PublicOrigin != "https://tickets.example.org" || len(d.TicketKey) != 32 {

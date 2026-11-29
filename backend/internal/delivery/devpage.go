@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 var outboxPage = template.Must(template.New("outbox").Parse(`<!doctype html>

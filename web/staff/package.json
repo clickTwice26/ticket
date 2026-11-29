@@ -1,5 +1,5 @@
 {
-  "name": "@kacheem/staff",
+  "name": "@kachim/staff",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3001",

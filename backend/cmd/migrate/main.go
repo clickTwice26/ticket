@@ -15,9 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"kacheem/backend/internal/cmdutil"
-	"kacheem/backend/internal/config"
-	"kacheem/backend/migrations"
+	"kachim/backend/internal/cmdutil"
+	"kachim/backend/internal/config"
+	"kachim/backend/migrations"
 )
 
 var exit = os.Exit

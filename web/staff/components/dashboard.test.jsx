@@ -17,7 +17,7 @@ vi.mock('../lib/api', async (importOriginal) => (await import('../test/apiMock')
 beforeEach(() => Object.values(api).forEach((f) => f.mockReset()));
 
 const summary = {
-  summary: { title: 'Kacheem Live', status: 'published', published_revision: 3, capacity: 200, sold: 10, held: 2,
+  summary: { title: 'Kachim Live', status: 'published', published_revision: 3, capacity: 200, sold: 10, held: 2,
     paid_orders: 4, revenue_minor: 1550000, currency: 'BDT', admitted: 3, failed_delivery: 1 },
   gates: [{ gate: 'North', admitted: 3, refused: 1 }],
 };
@@ -27,7 +27,7 @@ describe('Overview', () => {
     api.summary.mockResolvedValue(summary);
     render(<Overview me={me('organizer')} />);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Kacheem Live' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Kachim Live' })).toBeInTheDocument();
     expect(screen.getByText('Published, revision 3')).toBeInTheDocument();
     expect(screen.getByText('10 of 200')).toBeInTheDocument();
     expect(screen.getByText('188')).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe('Finance', () => {
 });
 
 const eventData = {
-  event: { title: 'Kacheem Live', organizer: 'Kacheem Comms', venue_name: 'Hall', venue_address: 'Dhaka', description: 'D',
+  event: { title: 'Kachim Live', organizer: 'Kachim Comms', venue_name: 'Hall', venue_address: 'Dhaka', description: 'D',
     lineup: ['A', 'B'], starts_at: '2027-02-14T13:30:00Z', doors_at: null, time_zone: 'Asia/Dhaka',
     sale_opens_at: '2027-01-01T00:00:00Z', sale_closes_at: '2027-02-14T12:00:00Z', max_per_order: 6, min_age: 0,
     capacity: 200, status: 'published', published_revision: 2, published_at: '2027-01-01T00:00:00Z' },

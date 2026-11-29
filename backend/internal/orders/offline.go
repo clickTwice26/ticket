@@ -13,9 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
 )
 
 // StateStarted is the NotOnSaleError state once the event has begun: staff

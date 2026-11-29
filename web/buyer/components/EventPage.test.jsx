@@ -28,7 +28,7 @@ describe('EventPage', () => {
   it('renders the published event in its own time zone', async () => {
     render(<EventPage />);
     expect(screen.getByText('Loading event…')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Kacheem Live' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Kachim Live' })).toBeInTheDocument();
     expect(screen.getByText(/Sunday,? 14 February 2027.*19:30.*Doors 18:30/)).toBeInTheDocument();
     expect(screen.getByText('Test Hall, 1 Test Road, Dhaka')).toBeInTheDocument();
     expect(screen.getByText(/General admission: .*1,550\.00 including .*50\.00 fees/)).toBeInTheDocument();

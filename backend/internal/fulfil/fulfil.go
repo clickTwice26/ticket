@@ -15,10 +15,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/delivery"
-	"kacheem/backend/internal/outbox"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/delivery"
+	"kachim/backend/internal/outbox"
+	"kachim/backend/internal/tickets"
 )
 
 const (
@@ -253,7 +253,7 @@ func (f *Fulfiller) sms(ctx context.Context, orderID string) error {
 		orderID, sum[:], c.StartsAt.Add(grantGrace)); err != nil {
 		return err
 	}
-	text := fmt.Sprintf("Kacheem Comms: your tickets for %s, %s. Download them: %s/pickup/#%s",
+	text := fmt.Sprintf("Kachim Comms: your tickets for %s, %s. Download them: %s/pickup/#%s",
 		c.Title, when(c.StartsAt, c.TimeZone), f.PublicOrigin, secret)
 	id, sendErr := f.SMS.Send(ctx, c.Phone, text)
 	return f.recordAttempt(ctx, orderID, "sms", id, sendErr)

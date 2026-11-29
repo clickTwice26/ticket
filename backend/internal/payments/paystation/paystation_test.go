@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"kacheem/backend/internal/payments"
+	"kachim/backend/internal/payments"
 )
 
 var ctx = context.Background()

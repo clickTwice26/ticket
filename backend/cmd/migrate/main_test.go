@@ -11,8 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/migrations"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/migrations"
 )
 
 func getter(m map[string]string) func(string) string { return func(k string) string { return m[k] } }

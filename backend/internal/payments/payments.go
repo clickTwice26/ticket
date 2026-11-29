@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
 )
 
 var (

@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"kacheem/backend/internal/payments"
+	"kachim/backend/internal/payments"
 )
 
 // Documented base URLs.

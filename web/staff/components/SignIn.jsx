@@ -21,7 +21,7 @@ export function AuthCard({ title, busy, children }) {
       <Card variant="outlined" aria-busy={busy || undefined} sx={{ mt: { xs: 4, sm: 10 } }}>
         <CardContent sx={{ p: { xs: 3, sm: 4 } }}>
           <Typography variant="overline" color="text.secondary">
-            Kacheem Staff
+            Kachim Staff
           </Typography>
           <Typography component="h1" variant="h5" sx={{ fontWeight: 600, mb: 2 }}>
             {title}

@@ -9,8 +9,12 @@ import {
   Invoice01Icon,
   Logout01Icon,
   Menu01Icon,
+  Moon02Icon,
+  PaintBoardIcon,
   QrCode01Icon,
   Search01Icon,
+  Sun03Icon,
+  Tick02Icon,
   Ticket01Icon,
   UserGroupIcon,
   Wallet01Icon,
@@ -29,6 +33,10 @@ function named(icon) {
 
 export const AccountBalance = named(Wallet01Icon);
 export const Cancel = named(CancelCircleIcon);
+export const Check = named(Tick02Icon);
+export const DarkMode = named(Moon02Icon);
+export const LightMode = named(Sun03Icon);
+export const Palette = named(PaintBoardIcon);
 export const CheckCircle = named(CheckmarkCircle02Icon);
 export const Dashboard = named(DashboardSquare01Icon);
 export const Event = named(Calendar03Icon);

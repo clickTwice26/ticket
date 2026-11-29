@@ -76,9 +76,10 @@ What that means in practice, all of it a **default** you can override per compon
 | Table head | Tinted background instead of a heavy rule; survives horizontal scroll |
 | Dialogs | Reclaim their margin below `sm`, so a phone dialog is not a 310px sliver |
 
-**Colour scheme.** The theme uses CSS variables with `colorSchemeSelector: 'media'`, so light
-and dark follow `prefers-color-scheme` with no script. The app is a static export, and a scheme
-chosen in JavaScript would flash on first paint.
+**Colour scheme.** The staff theme uses CSS variables with `colorSchemeSelector: 'class'`. Staff
+pick Light, Dark or System from the profile menu, or flip light/dark with the button beside it;
+the choice is saved in the browser. `InitColorSchemeScript` in the root layout applies it before
+first paint, so the static export does not flash.
 
 Nothing in `theme.js` hard-codes a colour: the tonal fills are `theme.alpha()` over palette
 keys (`tonal()` in that file), so they follow the palette in both schemes.

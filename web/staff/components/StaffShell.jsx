@@ -2,8 +2,8 @@
 
 import Alert from '@mui/material/Alert';
 import AppBar from '@mui/material/AppBar';
+import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
@@ -23,13 +23,13 @@ import {
   Event as EventIcon,
   Groups as GroupsIcon,
   History as HistoryIcon,
-  Logout as LogoutIcon,
   Menu as MenuIcon,
   QrCodeScanner as QrCodeScannerIcon,
   ReceiptLong as ReceiptLongIcon,
 } from './icons';
 import { PageContainer } from './PageContainer';
 import { PageHeaderSlot } from './PageHeader';
+import { ProfileMenu, ThemeToggle } from './ProfileMenu';
 import { SignIn } from './SignIn';
 import { LoadingState } from './States';
 
@@ -51,9 +51,10 @@ function Nav({ role, onNavigate }) {
   const here = `${usePathname()}/`.replace(/\/+$/, '/');
   return (
     <>
-      <Toolbar>
+      <Toolbar sx={{ gap: 1.5 }}>
+        <Avatar src="/brand/kachim-turtle.png" alt="" sx={{ width: 36, height: 36 }} />
         <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>
-          Kacheem Staff
+          Kachim Staff
         </Typography>
       </Toolbar>
       <List aria-label="Staff" sx={{ px: 1.5 }}>
@@ -134,17 +135,10 @@ export function StaffShell({ roles, children }) {
             <MenuIcon />
           </IconButton>
           <Box ref={setSlot} sx={{ flex: 1, minWidth: 0, display: 'flex' }} />
-          <Box sx={{ display: { xs: 'none', sm: 'block' }, textAlign: 'right' }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              {me.staff.name}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase' }}>
-              {role}
-            </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <ThemeToggle />
+            <ProfileMenu staff={me.staff} onSignOut={signOut} />
           </Box>
-          <Button onClick={signOut} startIcon={<LogoutIcon />}>
-            Sign out
-          </Button>
         </Toolbar>
       </AppBar>
 

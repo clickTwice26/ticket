@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api, resetSessionCache } from '../lib/api';
 import { me } from '../test/apiMock';
 import { InviteAccept } from './InviteAccept';
+import { initials } from './ProfileMenu';
 import { SignIn } from './SignIn';
 import { StaffShell } from './StaffShell';
 
@@ -43,9 +44,36 @@ describe('StaffShell', () => {
     api.me.mockResolvedValue(me('gate'));
     api.logout.mockRejectedValue(new ApiError(0, 'network', 'x'));
     render(<StaffShell roles={['gate']}>{() => <p>in</p>}</StaffShell>);
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await user.click(await screen.findByRole('button', { name: 'Profile' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(screen.getAllByRole('heading', { name: 'Staff sign-in' })).toHaveLength(2);
     expect(resetSessionCache).toHaveBeenCalled();
+  });
+
+  it('switches theme from the toggle and the profile menu', async () => {
+    const user = userEvent.setup();
+    api.me.mockResolvedValue(me('gate'));
+    render(<StaffShell roles={['gate']}>{() => <p>in</p>}</StaffShell>);
+    await user.click(await screen.findByRole('button', { name: 'Switch to dark mode' }));
+    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
+    // Light/dark lives only on the toggle, not in the menu.
+    expect(screen.queryByRole('menuitemradio', { name: 'Dark' })).not.toBeInTheDocument();
+
+    // Colour theme: Kachim by default, Classic on request.
+    expect(screen.getByRole('menuitemradio', { name: 'Kachim' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('menuitemradio', { name: 'Classic' }));
+    expect(screen.getByRole('menuitemradio', { name: 'Classic' })).toHaveAttribute('aria-checked', 'true');
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: 'Switch to light mode' }));
+    expect(screen.getByRole('button', { name: 'Switch to dark mode' })).toBeInTheDocument();
+  });
+
+  it('shows initials on the profile button', () => {
+    expect(initials('Staff One')).toBe('SO');
+    expect(initials(' rahim ')).toBe('R');
+    expect(initials('Abdul Karim Khan')).toBe('AK');
   });
 
   it('reports an unreachable service', async () => {

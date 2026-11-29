@@ -16,9 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
 )
 
 // ErrInvalidEvent means the event cannot be published as configured.

@@ -17,16 +17,16 @@ import (
 	"github.com/alexedwards/scs/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/payments/fakegw"
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/sealbox"
-	"kacheem/backend/internal/session"
-	"kacheem/backend/internal/staffauth"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/payments/fakegw"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/sealbox"
+	"kachim/backend/internal/session"
+	"kachim/backend/internal/staffauth"
+	"kachim/backend/internal/tickets"
 )
 
 const staffOrigin = "https://gate.test"
@@ -481,7 +481,7 @@ func TestOrganizerManagesTheEvent(t *testing.T) {
 	if r := org.do("GET", "/api/v1/ops/events/missing", nil, nil); r.status != 404 {
 		t.Fatalf("missing %d", r.status)
 	}
-	details := map[string]any{"title": "Kacheem Live", "organizer": "Kacheem Comms", "venue_name": "Hall", "venue_address": "Dhaka",
+	details := map[string]any{"title": "Kachim Live", "organizer": "Kachim Comms", "venue_name": "Hall", "venue_address": "Dhaka",
 		"description": "", "lineup": []string{"A"}, "starts_at": "2027-02-14T13:30:00Z", "doors_at": nil, "time_zone": "Asia/Dhaka",
 		"sale_opens_at": "2026-11-01T00:00:00Z", "sale_closes_at": "2027-02-14T12:00:00Z", "max_per_order": 4, "min_age": 0,
 		"price_minor": 200000, "fee_minor": 6000}
@@ -519,7 +519,7 @@ func TestOrganizerManagesTheEvent(t *testing.T) {
 		t.Fatalf("publish %d %v", pub.status, pub.body)
 	}
 	snap, _ := os.ReadFile(filepath.Join(e.dir, "event.json"))
-	if !strings.Contains(string(snap), "Kacheem Live") {
+	if !strings.Contains(string(snap), "Kachim Live") {
 		t.Fatal("snapshot not written")
 	}
 	if r := org.write("/api/v1/ops/events/missing/publish", nil, ""); r.status != 404 {

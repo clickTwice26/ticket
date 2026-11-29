@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"kacheem/backend/internal/catalog"
+	"kachim/backend/internal/catalog"
 )
 
 var event = catalog.Event{MaxPerOrder: 4, MinAge: 16}

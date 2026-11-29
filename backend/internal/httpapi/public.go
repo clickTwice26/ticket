@@ -13,13 +13,13 @@ import (
 
 	"github.com/alexedwards/scs/v2"
 
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/fulfil"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/session"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/fulfil"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/session"
+	"kachim/backend/internal/tickets"
 )
 
 // PublicDeps are the collaborators of the buyer-facing API.

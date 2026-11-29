@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"kacheem/backend/internal/catalog"
+	"kachim/backend/internal/catalog"
 )
 
 // Input is what the buyer submits on the booking form.

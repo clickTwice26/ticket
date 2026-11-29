@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 func newStaff(t *testing.T, pool *pgxpool.Pool, email string) string {

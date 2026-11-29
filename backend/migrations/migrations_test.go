@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/migrations"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/migrations"
 )
 
 func openDB(t *testing.T) *sql.DB {

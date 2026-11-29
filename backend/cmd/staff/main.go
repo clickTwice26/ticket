@@ -13,11 +13,11 @@ import (
 	"io"
 	"os"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/cmdutil"
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/postgres"
-	"kacheem/backend/internal/staffauth"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/cmdutil"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/postgres"
+	"kachim/backend/internal/staffauth"
 )
 
 var exit = os.Exit

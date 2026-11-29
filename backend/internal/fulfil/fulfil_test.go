@@ -15,16 +15,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/delivery"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/outbox"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/payments/fakegw"
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/sealbox"
-	"kacheem/backend/internal/ticketops"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/delivery"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/outbox"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/payments/fakegw"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/sealbox"
+	"kachim/backend/internal/ticketops"
+	"kachim/backend/internal/tickets"
 )
 
 var ctx = context.Background()

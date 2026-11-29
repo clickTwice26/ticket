@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/pgtest"
 )
 
 func getter(m map[string]string) func(string) string { return func(k string) string { return m[k] } }

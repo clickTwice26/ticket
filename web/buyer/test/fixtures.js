@@ -3,8 +3,8 @@ export const snapshot = {
   published_at: '2027-01-01T00:00:00Z',
   event: {
     slug: 'live',
-    title: 'Kacheem Live',
-    organizer: 'Kacheem Comms',
+    title: 'Kachim Live',
+    organizer: 'Kachim Comms',
     venue: { name: 'Test Hall', address: '1 Test Road, Dhaka' },
     description: 'An evening of music.',
     lineup: ['Artist One', 'Artist Two'],
@@ -37,7 +37,7 @@ export function order(overrides = {}) {
   return {
     ref: 'AB12C-DE34F',
     status: 'held',
-    event: { slug: 'live', title: 'Kacheem Live', starts_at: '2027-02-14T13:30:00Z', time_zone: 'Asia/Dhaka' },
+    event: { slug: 'live', title: 'Kachim Live', starts_at: '2027-02-14T13:30:00Z', time_zone: 'Asia/Dhaka' },
     quantity: 3,
     unit_price_minor: 150000,
     unit_fee_minor: 5000,

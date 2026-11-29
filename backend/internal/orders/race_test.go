@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/postgres"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/postgres"
 )
 
 // widePool opens a second pool on the same test database with enough

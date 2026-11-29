@@ -8,7 +8,7 @@ import (
 	"context"
 	"time"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 // MaxAttempts is how many tries a job gets before it is marked failed for

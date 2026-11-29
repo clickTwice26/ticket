@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/payments/fakegw"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/payments/fakegw"
+	"kachim/backend/internal/pgtest"
 )
 
 var ctx = context.Background()

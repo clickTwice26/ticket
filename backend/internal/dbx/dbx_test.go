@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 type row struct {

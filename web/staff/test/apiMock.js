@@ -9,5 +9,5 @@ export function apiMock(actual) {
 }
 
 export function me(role, extra = {}) {
-  return { staff: { id: 's1', name: 'Staff One', email: 's@example.org', role, status: 'active' }, events: [{ slug: 'live', title: 'Kacheem Live', currency: 'BDT', price_minor: 150000 }], ...extra };
+  return { staff: { id: 's1', name: 'Staff One', email: 's@example.org', role, status: 'active' }, events: [{ slug: 'live', title: 'Kachim Live', currency: 'BDT', price_minor: 150000 }], ...extra };
 }

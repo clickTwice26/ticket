@@ -1,6 +1,6 @@
 // Command publish writes an event's public snapshot into the buyer web root.
 //
-//	PUBLISH_DIR=/srv/kacheem/buyer publish <event-slug>
+//	PUBLISH_DIR=/srv/kachim/buyer publish <event-slug>
 //
 // Run it on each web node (or publish once and sync) after an organizer
 // approves the event content. It never rebuilds the frontend.
@@ -14,11 +14,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/cmdutil"
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/postgres"
-	"kacheem/backend/internal/publish"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/cmdutil"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/postgres"
+	"kachim/backend/internal/publish"
 )
 
 var exit = os.Exit

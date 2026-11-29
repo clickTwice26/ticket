@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 var ctx = context.Background()
@@ -116,7 +116,7 @@ func (s *smtpServer) serve() {
 }
 
 func email() Email {
-	return Email{To: "nusrat@example.com", Subject: "Your 2 tickets for Kacheem Live — ঢাকা", Text: "Hello\nTwo tickets attached.",
+	return Email{To: "nusrat@example.com", Subject: "Your 2 tickets for Kachim Live — ঢাকা", Text: "Hello\nTwo tickets attached.",
 		MessageID: "<AB12C-DE34F.1@tickets.example.org>",
 		Attachments: []Attachment{
 			{Name: "ticket-1-of-2.pdf", ContentType: "application/pdf", Data: bytes.Repeat([]byte("%PDF-1"), 40)},

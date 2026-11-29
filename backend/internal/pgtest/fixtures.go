@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"kacheem/backend/internal/postgres"
-	"kacheem/backend/migrations"
+	"kachim/backend/internal/postgres"
+	"kachim/backend/migrations"
 )
 
 // Pool returns a pool on a fresh, fully migrated database, closed at cleanup.
@@ -101,7 +101,7 @@ func CreateEvent(t TB, db interface {
 			INSERT INTO event (slug, title, organizer, venue_name, venue_address, description, lineup,
 				starts_at, doors_at, time_zone, currency, capacity, max_per_order, min_age, hold_minutes,
 				sale_opens_at, sale_closes_at, status, published_revision, published_at)
-			VALUES ($1, 'Test Concert', 'Kacheem Comms', 'Test Hall', '1 Test Road, Dhaka', 'A test event.',
+			VALUES ($1, 'Test Concert', 'Kachim Comms', 'Test Hall', '1 Test Road, Dhaka', 'A test event.',
 				ARRAY['Artist One', 'Artist Two'], now() + interval '30 days', now() + interval '30 days' - interval '1 hour',
 				'Asia/Dhaka', 'BDT', $2, $3, $4, $5,
 				now() + make_interval(secs => $6), now() + make_interval(secs => $7), $8,

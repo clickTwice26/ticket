@@ -18,8 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/payments"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/payments"
 )
 
 // ErrNotFound means the gateway has no payment with that reference.

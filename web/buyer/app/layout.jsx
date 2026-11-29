@@ -1,8 +1,8 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Kacheem Comms',
-  description: 'Concert tickets from Kacheem Comms.',
+  title: 'Kachim Comms',
+  description: 'Concert tickets from Kachim Comms.',
 };
 
 export const viewport = {

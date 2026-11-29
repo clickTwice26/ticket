@@ -10,16 +10,16 @@ import (
 	"os"
 	"time"
 
-	"kacheem/backend/internal/cmdutil"
-	"kacheem/backend/internal/config"
-	"kacheem/backend/internal/delivery"
-	"kacheem/backend/internal/fulfil"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/payments"
-	"kacheem/backend/internal/payments/providers"
-	"kacheem/backend/internal/postgres"
-	"kacheem/backend/internal/sealbox"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/cmdutil"
+	"kachim/backend/internal/config"
+	"kachim/backend/internal/delivery"
+	"kachim/backend/internal/fulfil"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/payments"
+	"kachim/backend/internal/payments/providers"
+	"kachim/backend/internal/postgres"
+	"kachim/backend/internal/sealbox"
+	"kachim/backend/internal/tickets"
 )
 
 var exit = os.Exit

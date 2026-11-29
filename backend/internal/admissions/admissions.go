@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/tickets"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/tickets"
 )
 
 // Outcomes shown to gate staff.

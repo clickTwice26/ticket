@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Kacheem Comms ticketing API
+  title: Kachim Comms ticketing API
   version: 0.1.0
   description: |
     Versioned contract shared by the Go API and both Next.js apps.

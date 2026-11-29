@@ -10,8 +10,8 @@ import (
 	"github.com/alexedwards/scs/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/pgtest"
-	"kacheem/backend/internal/session"
+	"kachim/backend/internal/pgtest"
+	"kachim/backend/internal/session"
 )
 
 const origin = "https://tickets.test"

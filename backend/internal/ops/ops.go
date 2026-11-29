@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"kacheem/backend/internal/audit"
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/audit"
+	"kachim/backend/internal/dbx"
 )
 
 // ErrNotFound means no such order, gate or staff member.

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"kacheem/backend/internal/dbx"
+	"kachim/backend/internal/dbx"
 )
 
 // Actor is who did something: a staff member, or the system.

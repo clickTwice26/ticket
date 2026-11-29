@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"kacheem/backend/internal/sealbox"
+	"kachim/backend/internal/sealbox"
 )
 
 // DefaultShutdownTimeout bounds graceful shutdown when SHUTDOWN_TIMEOUT is unset.

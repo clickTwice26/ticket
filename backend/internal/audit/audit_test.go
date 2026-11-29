@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 func TestRecordAndRecent(t *testing.T) {

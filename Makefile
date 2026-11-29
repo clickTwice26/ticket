@@ -3,7 +3,7 @@
 
 GO_IMAGE   := golang:1.27.4-bookworm
 NODE_IMAGE := node:24.22.3-bookworm-slim
-NETWORK    := kacheem_default
+NETWORK    := kachim_default
 UIDGID     := $(shell id -u):$(shell id -g)
 
 # Inside the compose network the services use their container ports.
@@ -77,7 +77,7 @@ seed: migrate ## Load the development event (idempotent)
 
 publish-dev: cache ## Publish the development event into .cache/site/event.json
 	@mkdir -p .cache/site
-	$(GO) sh -c 'PUBLISH_DIR=/repo/.cache/site go run ./cmd/publish kacheem-live'
+	$(GO) sh -c 'PUBLISH_DIR=/repo/.cache/site go run ./cmd/publish kachim-live'
 
 app-up: seed publish-dev web-build ## Run the buyer site locally at http://localhost:8088
 	UIDGID=$(UIDGID) docker compose --profile app up -d --wait api worker web

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"kacheem/backend/internal/catalog"
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/catalog"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/pgtest"
 )
 
 func TestGetEventReturnsEventWithTier(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"kacheem/backend/internal/dbx"
-	"kacheem/backend/internal/orders"
-	"kacheem/backend/internal/pgtest"
+	"kachim/backend/internal/dbx"
+	"kachim/backend/internal/orders"
+	"kachim/backend/internal/pgtest"
 )
 
 var ctx = context.Background()

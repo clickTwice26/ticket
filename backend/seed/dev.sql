@@ -5,18 +5,22 @@
 BEGIN;
 
 INSERT INTO event (slug, title, organizer, venue_name, venue_address, description, lineup,
-    starts_at, doors_at, time_zone, currency, capacity, max_per_order, min_age, hold_minutes,
-    sale_opens_at, sale_closes_at)
-VALUES ('kachim-live', 'Kachim Live (development event)', 'Kachim Comms',
-    'Development Hall', 'Dhaka', 'Placeholder event for local development.',
-    ARRAY['Artist One', 'Artist Two', 'Artist Three'],
-    now() + interval '60 days', now() + interval '60 days' - interval '90 minutes',
+    starts_at, doors_at, admission_opens_at, admission_closes_at, time_zone, currency, capacity,
+    max_per_order, min_age, hold_minutes, sale_opens_at, sale_closes_at)
+SELECT 'kachim-live', 'Kuasha Bondi Shohor (development event)', 'Kachim Comms',
+    'Zilla Stadium', 'Khulna', 'Placeholder event for local development.',
+    ARRAY['Level Five', 'Karnival', 'Meghdol', 'Indalo', 'Firoze Jong'],
+    -- Gates open 2:00 PM and close 6:00 PM Dhaka time, 60 days from now:
+    -- the window printed on every ticket and enforced by the gate scanner.
+    (d + time '18:00') AT TIME ZONE 'Asia/Dhaka', (d + time '14:00') AT TIME ZONE 'Asia/Dhaka',
+    (d + time '14:00') AT TIME ZONE 'Asia/Dhaka', (d + time '18:00') AT TIME ZONE 'Asia/Dhaka',
     'Asia/Dhaka', 'BDT', 200, 6, 0, 10,
-    now() - interval '1 hour', now() + interval '59 days')
+    now() - interval '1 hour', (d + time '14:00') AT TIME ZONE 'Asia/Dhaka'
+FROM (SELECT ((now() + interval '60 days') AT TIME ZONE 'Asia/Dhaka')::date AS d) event_day
 ON CONFLICT (slug) DO NOTHING;
 
 INSERT INTO ticket_type (event_id, name, price_minor, fee_minor, capacity)
-SELECT id, 'General admission', 150000, 5000, 200 FROM event WHERE slug = 'kachim-live'
+SELECT id, 'General admission', 62000, 0, 200 FROM event WHERE slug = 'kachim-live'
 ON CONFLICT (event_id, name) DO NOTHING;
 
 -- 200 / 16 = 12 remainder 8: the first 8 shards get 13 places.

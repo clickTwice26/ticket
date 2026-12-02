@@ -278,7 +278,7 @@ func TestScannerThroughTheAPI(t *testing.T) {
 
 	first := scan(gate, north, "device-north", "request-0001")
 	if first.body["outcome"] != "admitted" || first.body["message"] != "Admit" || first.body["replay"] != false ||
-		first.body["ticket"] != "General admission · ticket 1 of 1" {
+		first.body["ticket"] != "General admission · ticket 1 of 1" || first.body["holder_name"] == nil || first.body["holder_age"] == nil {
 		t.Fatalf("first %v", first.body)
 	}
 	// The organizer scans at another gate a moment later.

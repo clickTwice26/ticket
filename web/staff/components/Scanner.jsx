@@ -53,6 +53,11 @@ function Result({ result }) {
       title={result.replay ? 'Previous scan confirmed' : result.message}
     >
       {result.ticket && <Typography>{result.ticket}</Typography>}
+      {result.holder_name && (
+        <Typography sx={{ fontWeight: 700 }}>
+          Check photo ID: {result.holder_name}, age {result.holder_age}
+        </Typography>
+      )}
       {result.first_gate && (
         <Typography>
           First admitted at {result.first_gate}, {time(result.first_at)}. Send the holder to the supervisor.

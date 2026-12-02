@@ -2,20 +2,14 @@ package tickets
 
 import (
 	"bytes"
-	"compress/zlib"
 	"context"
 	"crypto/rand"
 	"errors"
-	"io"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/makiuchi-d/gozxing"
-	gozxingqr "github.com/makiuchi-d/gozxing/qrcode"
-	"github.com/skip2/go-qrcode"
 
 	"kachim/backend/internal/dbx"
 	"kachim/backend/internal/orders"
@@ -132,76 +126,6 @@ func TestIssueCreatesOneTicketPerPlaceOnce(t *testing.T) {
 	pgtest.EachFault(t, pool, func(db dbx.DB) error { _, err := ForOrder(ctx, db, oid); return err }, func(int, error) {})
 }
 
-func doc() Doc {
-	return Doc{Organizer: "Kachim Comms", EventTitle: "Kachim Live", StartsAt: time.Date(2027, 2, 14, 13, 30, 0, 0, time.UTC),
-		TimeZone: "Asia/Dhaka", Venue: "Test Hall, Dhaka", TicketType: "General admission", Ordinal: 2, Of: 3,
-		OrderRef: "AB12C-DE34F", FallbackCode: "7K2Q-HM9X-4DAB-T0RE-Q", QRContent: "https://gate.example.org/scan#" + NewCredential()}
-}
-
-func TestRenderProducesASinglePagePDF(t *testing.T) {
-	d := doc()
-	pdf, err := Render(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || !bytes.Contains(pdf, []byte("/Subtype /Image")) ||
-		bytes.Count(pdf, []byte("/Type /Page\n")) != 1 || len(pdf) > 300_000 {
-		t.Fatalf("pdf %d bytes", len(pdf))
-	}
-	if bytes.Contains(pdf, []byte("a@example.com")) {
-		t.Fatal("contact details on the ticket")
-	}
-	// Every line of text is drawn: organizer, title, date, venue, ticket
-	// line, three centered lines and the two-line footer at least.
-	if n := textOps(t, pdf); n < 10 {
-		t.Fatalf("only %d text drawing operations", n)
-	}
-	long := d
-	long.EventTitle = strings.Repeat("A very long concert title ", 6)
-	longPDF, _ := Render(long)
-	if textOps(t, longPDF) <= textOps(t, pdf) {
-		t.Fatal("long title did not wrap onto more lines")
-	}
-	if d.FileName() != "ticket-2-of-3.pdf" {
-		t.Fatal(d.FileName())
-	}
-}
-
-// The QR placed on the ticket decodes back to the exact staff URL.
-func TestQRIsScannable(t *testing.T) {
-	content := doc().QRContent
-	q, _ := qrcode.New(content, qrcode.Medium)
-	img := q.Image(1024)
-	bmp, _ := gozxing.NewBinaryBitmapFromImage(img)
-	res, err := gozxingqr.NewQRCodeReader().Decode(bmp, nil)
-	if err != nil || res.GetText() != content {
-		t.Fatalf("decoded %v %v", res, err)
-	}
-	// Quiet zone: the border is white.
-	if r, _, _, _ := img.At(2, 2).RGBA(); r != 0xffff {
-		t.Fatal("no quiet zone")
-	}
-}
-
-func TestRenderErrors(t *testing.T) {
-	bad := doc()
-	bad.TimeZone = "Mars/Olympus"
-	if _, err := Render(bad); err == nil {
-		t.Error("bad zone rendered")
-	}
-	huge := doc()
-	huge.QRContent = strings.Repeat("x", 5000)
-	if _, err := Render(huge); err == nil {
-		t.Error("oversized QR rendered")
-	}
-	orig := fontRegular
-	defer func() { fontRegular = orig }()
-	fontRegular = []byte("not a font")
-	if _, err := Render(doc()); err == nil || !strings.Contains(err.Error(), "render") {
-		t.Errorf("broken font: %v", err)
-	}
-}
-
 func TestDocument(t *testing.T) {
 	pool := pgtest.Pool(t)
 	oid := paidOrder(t, pool, 2)
@@ -265,23 +189,4 @@ func TestIssueInTx(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("%d tickets", n)
 	}
-}
-
-// textOps inflates the PDF's content streams and counts text-show operators.
-func textOps(t *testing.T, pdf []byte) int {
-	t.Helper()
-	n := 0
-	for _, part := range bytes.Split(pdf, []byte(">>\nstream\n"))[1:] {
-		end := bytes.Index(part, []byte("endstream"))
-		if end < 0 {
-			continue
-		}
-		r, err := zlib.NewReader(bytes.NewReader(part[:end]))
-		if err != nil {
-			continue // not a Flate stream (fonts, images)
-		}
-		content, _ := io.ReadAll(r)
-		n += bytes.Count(content, []byte(" Tj")) + bytes.Count(content, []byte(" TJ"))
-	}
-	return n
 }

@@ -286,6 +286,9 @@ func (s *staffAPI) admit(w http.ResponseWriter, r *http.Request, st staffauth.St
 	}
 	out := map[string]any{"outcome": res.Outcome, "message": resultMessages[res.Outcome], "replay": res.Replay,
 		"ticket": res.TicketLabel, "order_ref": res.OrderRef, "decided_at": res.DecidedAt}
+	if res.HolderName != "" { // staff compare these with the holder's photo ID
+		out["holder_name"], out["holder_age"] = res.HolderName, res.HolderAge
+	}
 	if res.Outcome == admissions.AlreadyUsed || (res.Replay && !res.FirstAt.IsZero()) {
 		out["first_gate"], out["first_at"] = res.FirstGate, res.FirstAt
 	}

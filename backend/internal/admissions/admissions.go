@@ -55,9 +55,12 @@ type Result struct {
 	Replay      bool
 	TicketLabel string
 	OrderRef    string
-	FirstGate   string
-	FirstAt     time.Time
-	DecidedAt   time.Time
+	// The buyer printed on the ticket, so staff can match it to photo ID.
+	HolderName string
+	HolderAge  int
+	FirstGate  string
+	FirstAt    time.Time
+	DecidedAt  time.Time
 }
 
 var credentialPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
@@ -85,6 +88,8 @@ type ticketRow struct {
 	EventID   string     `db:"event_id"`
 	OrderRef  string     `db:"public_ref"`
 	Label     string     `db:"label"`
+	Holder    string     `db:"holder_name"`
+	Age       int        `db:"holder_age"`
 	Opens     time.Time  `db:"opens"`
 	Closes    time.Time  `db:"closes"`
 	Now       time.Time  `db:"now"`
@@ -93,6 +98,7 @@ type ticketRow struct {
 }
 
 const ticketColumns = `t.id::text, t.status, o.event_id::text, o.public_ref,
+	o.purchaser_name AS holder_name, o.age AS holder_age,
 	tt.name || ' · ticket ' || t.ordinal || ' of ' || (SELECT count(*) FROM ticket x WHERE x.order_id = t.order_id) AS label,
 	coalesce(e.admission_opens_at, e.starts_at - interval '3 hours') AS opens,
 	coalesce(e.admission_closes_at, e.starts_at + interval '12 hours') AS closes,
@@ -166,7 +172,7 @@ func Admit(ctx context.Context, db dbx.DB, gateOrigin string, s Scan) (Result, e
 }
 
 func decide(t ticketRow, gateEvent string) Result {
-	res := Result{TicketLabel: t.Label, OrderRef: t.OrderRef}
+	res := Result{TicketLabel: t.Label, OrderRef: t.OrderRef, HolderName: t.Holder, HolderAge: t.Age}
 	switch {
 	case t.EventID != gateEvent:
 		res.Outcome = WrongEvent
@@ -204,7 +210,7 @@ func replay(ctx context.Context, tx pgx.Tx, s Scan) (Result, bool, error) {
 		if err != nil {
 			return Result{}, false, err
 		}
-		res.TicketLabel, res.OrderRef = t.Label, t.OrderRef
+		res.TicketLabel, res.OrderRef, res.HolderName, res.HolderAge = t.Label, t.OrderRef, t.Holder, t.Age
 		if t.FirstAt != nil {
 			res.FirstGate, res.FirstAt = *t.FirstGate, *t.FirstAt
 		}

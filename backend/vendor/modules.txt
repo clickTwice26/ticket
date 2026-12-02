@@ -1,3 +1,37 @@
+# codeberg.org/go-pdf/fpdf v0.12.0
+## explicit; go 1.25.0
+codeberg.org/go-pdf/fpdf
+# github.com/BurntSushi/freetype-go v0.0.0-20160129220410-b763ddbfe298
+## explicit
+github.com/BurntSushi/freetype-go/freetype
+github.com/BurntSushi/freetype-go/freetype/raster
+github.com/BurntSushi/freetype-go/freetype/truetype
+# github.com/BurntSushi/graphics-go v0.0.0-20160129215708-b43f31a4a966
+## explicit
+github.com/BurntSushi/graphics-go/graphics
+github.com/BurntSushi/graphics-go/graphics/convolve
+github.com/BurntSushi/graphics-go/graphics/interp
+# github.com/BurntSushi/xgb v0.0.0-20210121224620-deaf085860bc
+## explicit
+github.com/BurntSushi/xgb
+github.com/BurntSushi/xgb/shape
+github.com/BurntSushi/xgb/xinerama
+github.com/BurntSushi/xgb/xproto
+# github.com/BurntSushi/xgbutil v0.0.0-20190907113008-ad855c713046
+## explicit
+github.com/BurntSushi/xgbutil
+github.com/BurntSushi/xgbutil/ewmh
+github.com/BurntSushi/xgbutil/icccm
+github.com/BurntSushi/xgbutil/keybind
+github.com/BurntSushi/xgbutil/mousebind
+github.com/BurntSushi/xgbutil/xevent
+github.com/BurntSushi/xgbutil/xgraphics
+github.com/BurntSushi/xgbutil/xprop
+github.com/BurntSushi/xgbutil/xrect
+github.com/BurntSushi/xgbutil/xwindow
+# github.com/ByteArena/poly2tri-go v0.0.0-20170716161910-d102ad91854f
+## explicit
+github.com/ByteArena/poly2tri-go
 # github.com/alexedwards/scs/pgxstore v0.0.0-20261119174900-ed2e92329119
 ## explicit; go 1.14
 github.com/alexedwards/scs/pgxstore
@@ -5,9 +39,88 @@ github.com/alexedwards/scs/pgxstore
 ## explicit; go 1.12
 github.com/alexedwards/scs/v2
 github.com/alexedwards/scs/v2/memstore
+# github.com/andybalholm/brotli v1.3.0
+## explicit; go 1.22
+github.com/andybalholm/brotli
+github.com/andybalholm/brotli/matchfinder
+# github.com/benoitkugler/textlayout v0.3.2
+## explicit; go 1.17
+github.com/benoitkugler/textlayout/language
+github.com/benoitkugler/textlayout/unicodedata
+# github.com/benoitkugler/textprocessing v0.0.6
+## explicit; go 1.16
+github.com/benoitkugler/textprocessing/fribidi
 # github.com/cespare/xxhash/v2 v2.3.0
 ## explicit; go 1.11
 github.com/cespare/xxhash/v2
+# github.com/go-fonts/latin-modern v0.3.3
+## explicit; go 1.19
+github.com/go-fonts/latin-modern/lmmath
+github.com/go-fonts/latin-modern/lmmono10italic
+github.com/go-fonts/latin-modern/lmmono10regular
+github.com/go-fonts/latin-modern/lmmono12regular
+github.com/go-fonts/latin-modern/lmmono8regular
+github.com/go-fonts/latin-modern/lmmono9regular
+github.com/go-fonts/latin-modern/lmmonocaps10regular
+github.com/go-fonts/latin-modern/lmmonoslant10regular
+github.com/go-fonts/latin-modern/lmroman10bold
+github.com/go-fonts/latin-modern/lmroman10bolditalic
+github.com/go-fonts/latin-modern/lmroman10italic
+github.com/go-fonts/latin-modern/lmroman10regular
+github.com/go-fonts/latin-modern/lmroman12bold
+github.com/go-fonts/latin-modern/lmroman12italic
+github.com/go-fonts/latin-modern/lmroman12regular
+github.com/go-fonts/latin-modern/lmroman17regular
+github.com/go-fonts/latin-modern/lmroman5bold
+github.com/go-fonts/latin-modern/lmroman5regular
+github.com/go-fonts/latin-modern/lmroman6bold
+github.com/go-fonts/latin-modern/lmroman6regular
+github.com/go-fonts/latin-modern/lmroman7bold
+github.com/go-fonts/latin-modern/lmroman7italic
+github.com/go-fonts/latin-modern/lmroman7regular
+github.com/go-fonts/latin-modern/lmroman8bold
+github.com/go-fonts/latin-modern/lmroman8italic
+github.com/go-fonts/latin-modern/lmroman8regular
+github.com/go-fonts/latin-modern/lmroman9bold
+github.com/go-fonts/latin-modern/lmroman9italic
+github.com/go-fonts/latin-modern/lmroman9regular
+github.com/go-fonts/latin-modern/lmromancaps10regular
+github.com/go-fonts/latin-modern/lmromandunh10regular
+github.com/go-fonts/latin-modern/lmromanslant10bold
+github.com/go-fonts/latin-modern/lmromanslant10regular
+github.com/go-fonts/latin-modern/lmromanslant12regular
+github.com/go-fonts/latin-modern/lmromanslant17regular
+github.com/go-fonts/latin-modern/lmromanslant8regular
+github.com/go-fonts/latin-modern/lmromanslant9regular
+github.com/go-fonts/latin-modern/lmromanunsl10regular
+github.com/go-fonts/latin-modern/lmsans10bold
+github.com/go-fonts/latin-modern/lmsans10oblique
+github.com/go-fonts/latin-modern/lmsans10regular
+github.com/go-fonts/latin-modern/lmsans12oblique
+github.com/go-fonts/latin-modern/lmsans12regular
+github.com/go-fonts/latin-modern/lmsans17oblique
+github.com/go-fonts/latin-modern/lmsans17regular
+github.com/go-fonts/latin-modern/lmsans8oblique
+github.com/go-fonts/latin-modern/lmsans8regular
+github.com/go-fonts/latin-modern/lmsans9oblique
+github.com/go-fonts/latin-modern/lmsans9regular
+github.com/go-fonts/latin-modern/lmsansdemicond10regular
+github.com/go-fonts/latin-modern/lmsansquot8oblique
+github.com/go-fonts/latin-modern/lmsansquot8regular
+# github.com/go-text/typesetting v0.3.4
+## explicit; go 1.19
+github.com/go-text/typesetting/font
+github.com/go-text/typesetting/font/cff
+github.com/go-text/typesetting/font/cff/interpreter
+github.com/go-text/typesetting/font/opentype
+github.com/go-text/typesetting/font/opentype/tables
+github.com/go-text/typesetting/harfbuzz
+github.com/go-text/typesetting/internal/unicodedata
+github.com/go-text/typesetting/language
+# github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0
+## explicit
+github.com/golang/freetype/raster
+github.com/golang/freetype/truetype
 # github.com/jackc/pgpassfile v1.0.0
 ## explicit; go 1.12
 github.com/jackc/pgpassfile
@@ -46,12 +159,6 @@ github.com/makiuchi-d/gozxing/qrcode/encoder
 # github.com/mfridman/interpolate v0.2.0
 ## explicit; go 1.25.0
 github.com/mfridman/interpolate
-# github.com/phpdave11/gofpdi v1.0.14-0.20211212211723-1f10f9844311
-## explicit; go 1.12
-github.com/phpdave11/gofpdi
-# github.com/pkg/errors v0.8.1
-## explicit
-github.com/pkg/errors
 # github.com/pressly/goose/v3 v3.30.2
 ## explicit; go 1.26.0
 github.com/pressly/goose/v3
@@ -87,15 +194,47 @@ github.com/redis/go-redis/v9/internal/routing
 github.com/redis/go-redis/v9/internal/util
 github.com/redis/go-redis/v9/maintnotifications
 github.com/redis/go-redis/v9/push
-# github.com/signintech/gopdf v0.38.6
-## explicit; go 1.13
-github.com/signintech/gopdf
-github.com/signintech/gopdf/fontmaker/core
 # github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 ## explicit; go 1.13
 github.com/skip2/go-qrcode
 github.com/skip2/go-qrcode/bitset
 github.com/skip2/go-qrcode/reedsolomon
+# github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+## explicit; go 1.17
+github.com/srwiley/rasterx
+# github.com/srwiley/scanx v0.0.0-20190309010443-e94503791388
+## explicit
+github.com/srwiley/scanx
+# github.com/tdewolff/canvas v0.0.0-20261118111642-891200a8cf2b
+## explicit; go 1.26.0
+github.com/tdewolff/canvas
+github.com/tdewolff/canvas/color
+github.com/tdewolff/canvas/image
+github.com/tdewolff/canvas/renderers/pdf
+github.com/tdewolff/canvas/renderers/rasterizer
+github.com/tdewolff/canvas/text
+# github.com/tdewolff/font v0.0.0-20260822205238-d0d2f004b117
+## explicit; go 1.22
+github.com/tdewolff/font
+# github.com/tdewolff/minify/v2 v2.24.17
+## explicit; go 1.25.0
+github.com/tdewolff/minify/v2
+# github.com/tdewolff/parse/v2 v2.8.16
+## explicit; go 1.11
+github.com/tdewolff/parse/v2
+github.com/tdewolff/parse/v2/buffer
+github.com/tdewolff/parse/v2/css
+github.com/tdewolff/parse/v2/strconv
+github.com/tdewolff/parse/v2/xml
+# github.com/yuin/goldmark v1.8.5
+## explicit; go 1.22
+github.com/yuin/goldmark
+github.com/yuin/goldmark/ast
+github.com/yuin/goldmark/parser
+github.com/yuin/goldmark/renderer
+github.com/yuin/goldmark/renderer/html
+github.com/yuin/goldmark/text
+github.com/yuin/goldmark/util
 # go.uber.org/atomic v1.12.0
 ## explicit; go 1.18
 go.uber.org/atomic
@@ -106,9 +245,25 @@ go.uber.org/multierr
 ## explicit; go 1.26.0
 golang.org/x/crypto/argon2
 golang.org/x/crypto/blake2b
+# golang.org/x/image v0.45.0
+## explicit; go 1.25.0
+golang.org/x/image/ccitt
+golang.org/x/image/draw
+golang.org/x/image/font
+golang.org/x/image/font/sfnt
+golang.org/x/image/internal/safemath
+golang.org/x/image/math/f64
+golang.org/x/image/math/fixed
+golang.org/x/image/tiff
+golang.org/x/image/tiff/lzw
+golang.org/x/image/vector
 # golang.org/x/mod v0.43.0
 ## explicit; go 1.26.0
 golang.org/x/mod/semver
+# golang.org/x/net v0.63.0
+## explicit; go 1.26.0
+golang.org/x/net/html
+golang.org/x/net/html/atom
 # golang.org/x/sync v0.25.0
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
@@ -212,3 +367,21 @@ golang.org/x/vuln/scan
 ## explicit; go 1.11
 golang.org/x/xerrors
 golang.org/x/xerrors/internal
+# modernc.org/knuth v0.6.0
+## explicit; go 1.25
+modernc.org/knuth
+modernc.org/knuth/tex
+# modernc.org/token v1.1.0
+## explicit
+modernc.org/token
+# star-tex.org/x/tex v0.7.1
+## explicit; go 1.23.0
+star-tex.org/x/tex
+star-tex.org/x/tex/dvi
+star-tex.org/x/tex/dvi/dvipdf
+star-tex.org/x/tex/font/afm
+star-tex.org/x/tex/font/fixed
+star-tex.org/x/tex/font/tfm
+star-tex.org/x/tex/internal/iobuf
+star-tex.org/x/tex/internal/tds
+star-tex.org/x/tex/kpath

@@ -84,6 +84,9 @@ func (s *Service) Invite(ctx context.Context, actor audit.Actor, email, name, ro
 		if status != "invited" {
 			return ErrExists
 		}
+		if _, err := tx.Exec(ctx, `UPDATE staff_invite SET used_at = now() WHERE staff_id = $1 AND used_at IS NULL`, id); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO staff_invite (token_digest, staff_id, expires_at)
 			VALUES ($1, $2, now() + make_interval(secs => $3))`, tickets.Digest(token), id, InviteTTL.Seconds()); err != nil {
 			return err
@@ -114,18 +117,27 @@ func (s *Service) AcceptInvite(ctx context.Context, token, password string) (Sta
 	if _, err := invited(ctx, s.DB, token, ""); err != nil {
 		return Staff{}, err
 	}
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return Staff{}, err
+	}
 	hash := HashPassword(password)
+	release()
 	var st Staff
-	err := dbx.InTx(ctx, s.DB, func(tx pgx.Tx) error {
+	err = dbx.InTx(ctx, s.DB, func(tx pgx.Tx) error {
 		id, err := invited(ctx, tx, token, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
-		if st, err = dbx.One[Staff](ctx, tx, `UPDATE staff SET password_hash = $2, status = 'active'
-			WHERE id = $1 RETURNING `+staffColumns, id, hash); err != nil {
+		st, err = dbx.One[Staff](ctx, tx, `UPDATE staff SET password_hash = $2, status = 'active'
+			WHERE id = $1 AND status = 'invited' RETURNING `+staffColumns, id, hash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvite
+		}
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE staff_invite SET used_at = now() WHERE token_digest = $1`, tickets.Digest(token)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE staff_invite SET used_at = now() WHERE staff_id = $1 AND used_at IS NULL`, id); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Staff(id), "staff.activate", "staff", id, "", nil)
@@ -149,11 +161,17 @@ func (s *Service) SignIn(ctx context.Context, email, password string) (Staff, er
 		return Staff{}, err
 	}
 	// Unknown and not-yet-accepted accounts have no hash.
-	hash := dummyHash
+	hash := dummyHash()
 	if row.Hash != nil {
 		hash = *row.Hash
 	}
-	if !CheckPassword(hash, password) || row.Status != "active" {
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return Staff{}, err
+	}
+	matched := CheckPassword(hash, password)
+	release()
+	if !matched || row.Status != "active" {
 		return Staff{}, ErrLogin
 	}
 	err = dbx.InTx(ctx, s.DB, func(tx pgx.Tx) error {
@@ -168,7 +186,10 @@ func (s *Service) SignIn(ctx context.Context, email, password string) (Staff, er
 // Current returns the staff member for a session, refusing a disabled account
 // or a session from before the last revocation.
 func (s *Service) Current(ctx context.Context, staffID string, epoch int) (Staff, error) {
-	st, err := dbx.One[Staff](ctx, s.DB, `SELECT `+staffColumns+` FROM staff WHERE id::text = $1`, staffID)
+	if !dbx.IsUUID(staffID) {
+		return Staff{}, ErrRevoked
+	}
+	st, err := dbx.One[Staff](ctx, s.DB, `SELECT `+staffColumns+` FROM staff WHERE id = $1`, staffID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Staff{}, ErrRevoked
 	}
@@ -184,14 +205,20 @@ func (s *Service) Current(ctx context.Context, staffID string, epoch int) (Staff
 // Disable revokes a staff member: the account stops working and every
 // session they hold ends at their next request.
 func (s *Service) Disable(ctx context.Context, actor audit.Actor, staffID, reason string) error {
+	if !dbx.IsUUID(staffID) {
+		return ErrInput
+	}
 	return dbx.InTx(ctx, s.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE staff SET status = 'disabled', session_epoch = session_epoch + 1
-			WHERE id::text = $1`, staffID)
+			WHERE id = $1`, staffID)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrInput
+		}
+		if _, err := tx.Exec(ctx, `UPDATE staff_invite SET used_at = now() WHERE staff_id = $1 AND used_at IS NULL`, staffID); err != nil {
+			return err
 		}
 		return audit.Record(ctx, tx, actor, "staff.disable", "staff", staffID, reason, nil)
 	})

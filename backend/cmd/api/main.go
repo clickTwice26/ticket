@@ -18,6 +18,7 @@ import (
 	"kachim/backend/internal/payments"
 	"kachim/backend/internal/payments/providers"
 	"kachim/backend/internal/postgres"
+	"kachim/backend/internal/ratelimit"
 	"kachim/backend/internal/redisx"
 	"kachim/backend/internal/sealbox"
 	"kachim/backend/internal/server"
@@ -76,9 +77,10 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		OnPaid: issuer.IssueInTx}
 	staffAuth := staffauth.New(pool)
 	var devOutbox http.Handler
-	if delivery.UsesDevChannels(cfg.Delivery) {
+	if cfg.DevOutbox && delivery.UsesDevChannels(cfg.Delivery) {
 		devOutbox = delivery.DevOutbox(pool)
 	}
+	limiter := ratelimit.New(rdb, "rl:")
 	logger.Info("api listening", "public", cfg.PublicListen, "staff", cfg.StaffListen, "payment_provider", gw.Provider())
 	err = server.ServeAll(ctx, cfg.ShutdownTimeout,
 		server.Endpoint{Server: server.New(httpapi.NewPublic(httpapi.PublicDeps{
@@ -87,6 +89,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 			Origin:   cfg.PublicOrigin,
 			Checks:   checks,
 			Logger:   logger,
+			Limiter:  limiter,
 			Payments: pay,
 			// Only the fake gateway serves a page of its own.
 			FakeGatewayPage: fakePage,
@@ -101,6 +104,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 			PublishDir: cfg.PublishDir,
 			Checks:     checks,
 			Logger:     logger,
+			Limiter:    limiter,
 		}), logger), Listener: staff},
 	)
 	logger.Info("api stopped")

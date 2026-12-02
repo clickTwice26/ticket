@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -137,6 +138,34 @@ func TestInvitationRules(t *testing.T) {
 	if _, err := s.AcceptInvite(ctx, expired, password); !errors.Is(err, ErrInvite) {
 		t.Fatalf("expired: %v", err)
 	}
+	// Re-inviting an invited person revokes earlier unused tokens so an old link
+	// can never overwrite a later password or re-enable a disabled account.
+	oldTok, err := s.Invite(ctx, sys, "refresh@example.org", "Refresh", "gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTok, err := s.Invite(ctx, sys, "refresh@example.org", "Refresh", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptInvite(ctx, oldTok, password); !errors.Is(err, ErrInvite) {
+		t.Fatalf("superseded token worked: %v", err)
+	}
+	if st, err := s.AcceptInvite(ctx, newTok, password); err != nil || st.Role != "support" {
+		t.Fatalf("new token: %+v %v", st, err)
+	}
+	// Even if a stale unused invite row existed for a disabled/active account,
+	// AcceptInvite refuses it without changing status or password.
+	staleTok, err := s.Invite(ctx, sys, "stale@example.org", "Stale", "gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE staff SET status = 'disabled' WHERE email = 'stale@example.org'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptInvite(ctx, staleTok, password); !errors.Is(err, ErrInvite) {
+		t.Fatalf("stale invite reactivated disabled staff: %v", err)
+	}
 }
 
 func TestAnInvitationIsAcceptedOnlyOnce(t *testing.T) {
@@ -178,11 +207,63 @@ func TestDisableRevokesEverySession(t *testing.T) {
 	if _, err := s.Current(ctx, "00000000-0000-0000-0000-000000000000", 1); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("unknown: %v", err)
 	}
+	if _, err := s.Current(ctx, "not-a-uuid", 1); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("bad uuid: %v", err)
+	}
+	if err := s.Disable(ctx, audit.Actor{Kind: "system"}, "not-a-uuid", "x"); !errors.Is(err, ErrInput) {
+		t.Fatalf("bad disable uuid: %v", err)
+	}
 	if _, err := s.SignIn(ctx, "gate@example.org", password); !errors.Is(err, ErrLogin) {
 		t.Fatalf("disabled sign-in: %v", err)
 	}
 	if err := s.Disable(ctx, audit.Actor{Kind: "system"}, "00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, ErrInput) {
 		t.Fatalf("unknown disable: %v", err)
+	}
+	// Pending invitations can be revoked before acceptance, and their token stops working.
+	pendingTok, err := s.Invite(ctx, audit.Actor{Kind: "system"}, "pending@example.org", "Pending", "gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingID string
+	_ = s.DB.QueryRow(ctx, `SELECT id::text FROM staff WHERE email = 'pending@example.org'`).Scan(&pendingID)
+	if err := s.Disable(ctx, audit.Actor{Kind: "system"}, pendingID, "revoked before joining"); err != nil {
+		t.Fatalf("disable invited: %v", err)
+	}
+	if _, err := s.AcceptInvite(ctx, pendingTok, password); !errors.Is(err, ErrInvite) {
+		t.Fatalf("revoked invite worked: %v", err)
+	}
+}
+
+func TestArgonConcurrencyLimitHonoursContextCancellation(t *testing.T) {
+	s, _ := newService(t)
+	tok, err := s.Invite(ctx, audit.Actor{Kind: "system"}, "cap@example.org", "Cap", "gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fill all Argon2id slots to verify waiting callers respect context cancellation.
+	for range cap(argonSem) {
+		argonSem <- struct{}{}
+	}
+	defer func() {
+		for range cap(argonSem) {
+			<-argonSem
+		}
+	}()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := acquireArgon(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquireArgon(cancelled) = %v", err)
+	}
+	// Short deadline lets the fast DB lookup finish, then blocks on acquireArgon.
+	ctx1, cancel1 := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel1()
+	if _, err := s.AcceptInvite(ctx1, tok, password); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("AcceptInvite = %v, want DeadlineExceeded", err)
+	}
+	ctx2, cancel2 := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel2()
+	if _, err := s.SignIn(ctx2, "cap@example.org", password); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("SignIn = %v, want DeadlineExceeded", err)
 	}
 }
 

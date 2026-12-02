@@ -4,11 +4,13 @@
 package staffauth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -24,6 +26,19 @@ const (
 	// MinPasswordLen is the shortest password accepted.
 	MinPasswordLen = 12
 )
+
+// argonSem caps concurrent 64 MiB Argon2id derivations so a burst of login or
+// invite-acceptance requests cannot exhaust process memory.
+var argonSem = make(chan struct{}, 4)
+
+func acquireArgon(ctx context.Context) (func(), error) {
+	select {
+	case argonSem <- struct{}{}:
+		return func() { <-argonSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 var b64 = base64.RawStdEncoding
 
@@ -59,5 +74,8 @@ func CheckPassword(phc, password string) bool {
 }
 
 // dummyHash is checked for unknown emails so a sign-in attempt takes the same
-// time whether or not the account exists.
-var dummyHash = HashPassword("no such account, but spend the same time")
+// time whether or not the account exists. Computed lazily so CLI tools that
+// import staffauth do not spend 64 MiB at process startup.
+var dummyHash = sync.OnceValue(func() string {
+	return HashPassword("no such account, but spend the same time")
+})

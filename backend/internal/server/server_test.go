@@ -15,7 +15,7 @@ func TestNewSetsTimeoutsAndLimits(t *testing.T) {
 	h := http.NotFoundHandler()
 	srv := New(h, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if srv.ReadHeaderTimeout != 5*time.Second || srv.ReadTimeout != 15*time.Second ||
-		srv.WriteTimeout != 30*time.Second || srv.IdleTimeout != 60*time.Second {
+		srv.WriteTimeout != 90*time.Second || srv.IdleTimeout != 60*time.Second {
 		t.Fatalf("timeouts not set: %+v", srv)
 	}
 	if srv.MaxHeaderBytes != 16<<10 || srv.ErrorLog == nil || srv.Handler == nil {

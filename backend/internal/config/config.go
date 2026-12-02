@@ -31,6 +31,9 @@ type API struct {
 	// PublishDir, if set, lets organizers publish event.json from the
 	// dashboard into this buyer web root.
 	PublishDir string
+	// DevOutbox mounts /dev/outbox on the public listener when true and a
+	// development delivery channel is active. Must stay false in production.
+	DevOutbox bool
 }
 
 // Delivery configures ticket issuance and the email and SMS channels.
@@ -52,7 +55,7 @@ type Delivery struct {
 
 func loadDelivery(getenv func(string) string, errs *[]error) Delivery {
 	d := Delivery{
-		GateOrigin:    required(getenv, "GATE_ORIGIN", errs),
+		GateOrigin:    loadOrigin(getenv, "GATE_ORIGIN", errs),
 		EmailProvider: required(getenv, "EMAIL_PROVIDER", errs),
 		SMSProvider:   required(getenv, "SMS_PROVIDER", errs),
 	}
@@ -75,21 +78,41 @@ func loadDelivery(getenv func(string) string, errs *[]error) Delivery {
 	if d.SMSProvider != "" && d.SMSProvider != "fake" {
 		*errs = append(*errs, fmt.Errorf("SMS_PROVIDER must be fake until an SMS aggregator is integrated, got %q", d.SMSProvider))
 	}
-	d.GateOrigin = strings.TrimRight(d.GateOrigin, "/")
-	if d.GateOrigin != "" {
-		if err := CheckOrigin(d.GateOrigin); err != nil {
-			*errs = append(*errs, err)
-		}
-	}
 	return d
 }
 
-// CheckOrigin reports whether a GATE_ORIGIN value is a URL naming a host.
+// CheckOrigin reports whether a GATE_ORIGIN value is an http(s) origin URL.
 func CheckOrigin(origin string) error {
-	if u, err := url.Parse(origin); err != nil || u.Hostname() == "" {
-		return fmt.Errorf("GATE_ORIGIN %q is not a URL", origin)
+	return checkURL("GATE_ORIGIN", origin, false)
+}
+
+func checkURL(name, raw string, allowPath bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (!allowPath && u.Path != "") {
+		return fmt.Errorf("%s %q is not a valid URL", name, raw)
 	}
 	return nil
+}
+
+func loadOrigin(getenv func(string) string, name string, errs *[]error) string {
+	v := strings.TrimRight(required(getenv, name, errs), "/")
+	if v != "" {
+		if err := checkURL(name, v, false); err != nil {
+			*errs = append(*errs, err)
+		}
+	}
+	return v
+}
+
+func loadBaseURL(getenv func(string) string, name string, errs *[]error) string {
+	v := strings.TrimRight(required(getenv, name, errs), "/")
+	if v != "" {
+		if err := checkURL(name, v, true); err != nil {
+			*errs = append(*errs, err)
+		}
+	}
+	return v
 }
 
 // Payment selects and configures the payment gateway. Provider "fake" is the
@@ -135,11 +158,12 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		RedisURL:        required(getenv, "REDIS_URL", &errs),
 		PublicListen:    required(getenv, "API_PUBLIC_LISTEN", &errs),
 		StaffListen:     required(getenv, "API_STAFF_LISTEN", &errs),
-		PublicOrigin:    required(getenv, "PUBLIC_ORIGIN", &errs),
+		PublicOrigin:    loadOrigin(getenv, "PUBLIC_ORIGIN", &errs),
 		ShutdownTimeout: duration(getenv, "SHUTDOWN_TIMEOUT", DefaultShutdownTimeout, &errs),
 		Payment:         loadPayment(getenv, &errs),
 		Delivery:        loadDelivery(getenv, &errs),
 		PublishDir:      getenv("PUBLISH_DIR"),
+		DevOutbox:       boolFlag(getenv, "DEV_OUTBOX", &errs),
 	}
 	return cfg, errors.Join(errs...)
 }
@@ -152,7 +176,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		ExpiryInterval: duration(getenv, "EXPIRY_INTERVAL", DefaultExpiryInterval, &errs),
 		Payment:        loadPayment(getenv, &errs),
 		Delivery:       loadDelivery(getenv, &errs),
-		PublicOrigin:   required(getenv, "PUBLIC_ORIGIN", &errs),
+		PublicOrigin:   loadOrigin(getenv, "PUBLIC_ORIGIN", &errs),
 	}
 	return cfg, errors.Join(errs...)
 }
@@ -169,13 +193,13 @@ func loadPayment(getenv func(string) string, errs *[]error) Payment {
 	switch p.Provider {
 	case "", "fake":
 	case "bkash":
-		p.BkashBaseURL = required(getenv, "BKASH_BASE_URL", errs)
+		p.BkashBaseURL = loadBaseURL(getenv, "BKASH_BASE_URL", errs)
 		p.BkashUsername = required(getenv, "BKASH_USERNAME", errs)
 		p.BkashPassword = required(getenv, "BKASH_PASSWORD", errs)
 		p.BkashAppKey = required(getenv, "BKASH_APP_KEY", errs)
 		p.BkashAppSecret = required(getenv, "BKASH_APP_SECRET", errs)
 	case "paystation":
-		p.PayStationBaseURL = required(getenv, "PAYSTATION_BASE_URL", errs)
+		p.PayStationBaseURL = loadBaseURL(getenv, "PAYSTATION_BASE_URL", errs)
 		p.PayStationMerchantID = required(getenv, "PAYSTATION_MERCHANT_ID", errs)
 		p.PayStationPassword = required(getenv, "PAYSTATION_PASSWORD", errs)
 	default:
@@ -213,4 +237,16 @@ func required(getenv func(string) string, name string, errs *[]error) string {
 		*errs = append(*errs, fmt.Errorf("%s is required", name))
 	}
 	return v
+}
+
+func boolFlag(getenv func(string) string, name string, errs *[]error) bool {
+	switch v := getenv(name); v {
+	case "", "false":
+		return false
+	case "true":
+		return true
+	default:
+		*errs = append(*errs, fmt.Errorf("%s must be true or false, got %q", name, v))
+		return false
+	}
 }

@@ -113,6 +113,22 @@ func TestLoadAPIRejectsBadShutdownTimeout(t *testing.T) {
 	}
 }
 
+func TestDevOutboxFlag(t *testing.T) {
+	m := fullAPIEnv()
+	m["DEV_OUTBOX"] = "true"
+	if cfg, err := LoadAPI(env(m)); err != nil || !cfg.DevOutbox {
+		t.Fatalf("true: cfg=%+v err=%v", cfg, err)
+	}
+	m["DEV_OUTBOX"] = "false"
+	if cfg, err := LoadAPI(env(m)); err != nil || cfg.DevOutbox {
+		t.Fatalf("false: cfg=%+v err=%v", cfg, err)
+	}
+	m["DEV_OUTBOX"] = "yes"
+	if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "DEV_OUTBOX") {
+		t.Fatalf("invalid DEV_OUTBOX: %v", err)
+	}
+}
+
 func TestLoadWorker(t *testing.T) {
 	cfg, err := LoadWorker(env(workerEnv(map[string]string{"DATABASE_URL": "postgres://db/tickets"})))
 	if err != nil {
@@ -214,7 +230,16 @@ func TestDeliveryConfig(t *testing.T) {
 }
 
 func TestGateOriginMustBeAURLWithAHost(t *testing.T) {
-	for _, bad := range []string{"::not a url", "gate.example.org", "https://"} {
+	for _, bad := range []string{
+		"::not a url",
+		"gate.example.org",
+		"https://",
+		"ftp://gate.example.org",
+		"https://gate.example.org/path",
+		"https://gate.example.org?x=1",
+		"https://gate.example.org#frag",
+		"https://user:pass@gate.example.org",
+	} {
 		m := fullAPIEnv()
 		m["GATE_ORIGIN"] = bad
 		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "GATE_ORIGIN") {
@@ -223,6 +248,28 @@ func TestGateOriginMustBeAURLWithAHost(t *testing.T) {
 		if err := CheckOrigin(bad); err == nil {
 			t.Errorf("CheckOrigin accepted %q", bad)
 		}
+		m = fullAPIEnv()
+		m["PUBLIC_ORIGIN"] = bad
+		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "PUBLIC_ORIGIN") {
+			t.Errorf("PUBLIC_ORIGIN=%q: got err %v", bad, err)
+		}
+	}
+	m := fullAPIEnv()
+	m["PUBLIC_ORIGIN"] = "https://tickets.example.org/"
+	if cfg, err := LoadAPI(env(m)); err != nil || cfg.PublicOrigin != "https://tickets.example.org" {
+		t.Fatalf("PUBLIC_ORIGIN trailing slash: %+v %v", cfg.PublicOrigin, err)
+	}
+	if _, err := LoadWorker(env(workerEnv(map[string]string{
+		"PAYMENT_PROVIDER": "bkash", "BKASH_BASE_URL": "ftp://bad",
+		"BKASH_USERNAME": "u", "BKASH_PASSWORD": "p", "BKASH_APP_KEY": "k", "BKASH_APP_SECRET": "s",
+	}))); err == nil || !strings.Contains(err.Error(), "BKASH_BASE_URL") {
+		t.Fatalf("bad BKASH_BASE_URL: %v", err)
+	}
+	if _, err := LoadWorker(env(workerEnv(map[string]string{
+		"PAYMENT_PROVIDER": "paystation", "PAYSTATION_BASE_URL": "not-a-url",
+		"PAYSTATION_MERCHANT_ID": "m", "PAYSTATION_PASSWORD": "p",
+	}))); err == nil || !strings.Contains(err.Error(), "PAYSTATION_BASE_URL") {
+		t.Fatalf("bad PAYSTATION_BASE_URL: %v", err)
 	}
 	if err := CheckOrigin("http://localhost:8089"); err != nil {
 		t.Fatal(err)

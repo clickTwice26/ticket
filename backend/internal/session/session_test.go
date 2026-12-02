@@ -114,10 +114,14 @@ func TestPickupsAndCanSee(t *testing.T) {
 		if session.Pickups(m, r) != nil || session.CanSee(m, r, "o1", "") {
 			t.Error("fresh session sees something")
 		}
+		b0 := session.Ensure(m, r)
 		for i := range 25 {
 			if err := session.AddPickup(m, r, fmt.Sprintf("o%d", i)); err != nil {
 				t.Error(err)
 			}
+		}
+		if b1 := session.Current(m, r); b1.CSRFToken == b0.CSRFToken || b1.CSRFToken == "" {
+			t.Errorf("AddPickup did not rotate CSRF token: %q -> %q", b0.CSRFToken, b1.CSRFToken)
 		}
 		_ = session.AddPickup(m, r, "o24") // already present
 	})

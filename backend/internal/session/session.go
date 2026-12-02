@@ -24,23 +24,28 @@ const (
 	CSRFHeader = "X-CSRF-Token"
 )
 
-// NewBuyer returns the buyer session manager. cleanup is how often expired
-// rows are deleted (0 disables the background job, for tests). onError
-// answers session-store failures; nil keeps SCS's default plain-text 500.
-func NewBuyer(pool *pgxpool.Pool, cleanup time.Duration, onError func(http.ResponseWriter, *http.Request, error)) *scs.SessionManager {
+func newManager(pool *pgxpool.Pool, table string, cleanup time.Duration, onError func(http.ResponseWriter, *http.Request, error)) *scs.SessionManager {
 	m := scs.New()
-	m.Store = pgxstore.NewWithConfig(pool, pgxstore.Config{TableName: "buyer_session", CleanUpInterval: cleanup})
-	m.Lifetime = 24 * time.Hour
-	m.IdleTimeout = 12 * time.Hour
-	m.Cookie.Name = BuyerCookie
+	m.Store = pgxstore.NewWithConfig(pool, pgxstore.Config{TableName: table, CleanUpInterval: cleanup})
 	m.Cookie.HttpOnly = true
 	m.Cookie.Secure = true
-	m.Cookie.SameSite = http.SameSiteLaxMode
 	m.Cookie.Path = "/"
 	m.Cookie.Persist = true
 	if onError != nil {
 		m.ErrorFunc = onError
 	}
+	return m
+}
+
+// NewBuyer returns the buyer session manager. cleanup is how often expired
+// rows are deleted (0 disables the background job, for tests). onError
+// answers session-store failures; nil keeps SCS's default plain-text 500.
+func NewBuyer(pool *pgxpool.Pool, cleanup time.Duration, onError func(http.ResponseWriter, *http.Request, error)) *scs.SessionManager {
+	m := newManager(pool, "buyer_session", cleanup, onError)
+	m.Lifetime = 24 * time.Hour
+	m.IdleTimeout = 12 * time.Hour
+	m.Cookie.Name = BuyerCookie
+	m.Cookie.SameSite = http.SameSiteLaxMode
 	return m
 }
 
@@ -94,8 +99,15 @@ const keyPickups = "pickup_orders"
 // maxPickups bounds how many redeemed pickup links one session remembers.
 const maxPickups = 20
 
+// RotateCSRF replaces the session's CSRF token, e.g. on privilege elevation.
+func RotateCSRF(m *scs.SessionManager, r *http.Request) string {
+	token := random()
+	m.Put(r.Context(), keyCSRF, token)
+	return token
+}
+
 // AddPickup records that this session redeemed a pickup link for orderID.
-// The session token is renewed, as on any privilege change.
+// The session token and CSRF token are renewed, as on any privilege change.
 func AddPickup(m *scs.SessionManager, r *http.Request, orderID string) error {
 	ctx := r.Context()
 	ids := Pickups(m, r)
@@ -111,6 +123,7 @@ func AddPickup(m *scs.SessionManager, r *http.Request, orderID string) error {
 	if err := m.RenewToken(ctx); err != nil {
 		return err
 	}
+	RotateCSRF(m, r)
 	m.Put(ctx, keyPickups, strings.Join(ids, ","))
 	return nil
 }
@@ -144,8 +157,7 @@ const StaffCookie = "kc_staff"
 // NewStaff returns the staff session manager: stricter than the buyer's
 // (SameSite=Strict, a 12-hour lifetime and a 2-hour idle timeout).
 func NewStaff(pool *pgxpool.Pool, cleanup time.Duration, onError func(http.ResponseWriter, *http.Request, error)) *scs.SessionManager {
-	m := NewBuyer(pool, cleanup, onError)
-	m.Store = pgxstore.NewWithConfig(pool, pgxstore.Config{TableName: "staff_session", CleanUpInterval: cleanup})
+	m := newManager(pool, "staff_session", cleanup, onError)
 	m.Lifetime = 12 * time.Hour
 	m.IdleTimeout = 2 * time.Hour
 	m.Cookie.Name = StaffCookie

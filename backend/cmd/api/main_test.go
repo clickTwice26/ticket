@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kachim/backend/internal/pgtest"
 )
 
 func baseEnv(t *testing.T) map[string]string {
@@ -73,12 +75,48 @@ func TestRunServesBothListenersUntilCancelled(t *testing.T) {
 			t.Fatalf("%s: %d %v", key, resp.StatusCode, body)
 		}
 	}
+	// /dev/outbox is disabled by default even when development channels are active.
+	pubSock := strings.TrimPrefix(env["API_PUBLIC_LISTEN"], "unix:")
+	resp, err := unixClient(pubSock).Get("http://api/dev/outbox")
+	if err != nil {
+		t.Fatalf("dev outbox default: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected /dev/outbox 404 by default, got %d", resp.StatusCode)
+	}
+
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if !strings.Contains(logs.String(), `"msg":"api listening"`) || !strings.Contains(logs.String(), `"msg":"api stopped"`) {
 		t.Fatalf("logs = %s", logs.String())
+	}
+}
+
+func TestRunMountsDevOutboxOnlyWhenOptedIn(t *testing.T) {
+	pool := pgtest.Pool(t)
+	env := baseEnv(t)
+	env["DATABASE_URL"] = pool.Config().ConnString()
+	env["DEV_OUTBOX"] = "true"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, getter(env), io.Discard) }()
+
+	sock := strings.TrimPrefix(env["API_PUBLIC_LISTEN"], "unix:")
+	waitForSocket(t, sock)
+	resp, err := unixClient(sock).Get("http://api/dev/outbox")
+	if err != nil {
+		t.Fatalf("dev outbox: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /dev/outbox 200 when DEV_OUTBOX=true, got %d", resp.StatusCode)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
 	}
 }
 

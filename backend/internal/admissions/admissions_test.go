@@ -78,16 +78,18 @@ func TestFirstScanAdmitsAndLaterScansSeeIt(t *testing.T) {
 	s, _ := e.ticket()
 	first, err := Admit(ctx, e.pool, gateOrigin, scan("device-north", "request-0001", e.gate, e.staff, s.Credential))
 	if err != nil || first.Outcome != Admitted || first.Replay || first.TicketLabel != "General admission · ticket 1 of 1" ||
-		first.OrderRef == "" || first.DecidedAt.IsZero() {
+		first.OrderRef == "" || first.DecidedAt.IsZero() || first.HolderName == "" || first.HolderAge == 0 {
 		t.Fatalf("first %+v %v", first, err)
 	}
 	second, _ := Admit(ctx, e.pool, gateOrigin, scan("device-south", "request-0002", e.gate2, e.staff, s.Credential))
-	if second.Outcome != AlreadyUsed || second.FirstGate != "North" || !second.FirstAt.Equal(first.DecidedAt) {
+	if second.Outcome != AlreadyUsed || second.FirstGate != "North" || !second.FirstAt.Equal(first.DecidedAt) ||
+		second.HolderName != first.HolderName {
 		t.Fatalf("second %+v", second)
 	}
 	// A device retrying a request whose answer was lost gets the same answer.
 	retry, _ := Admit(ctx, e.pool, gateOrigin, scan("device-north", "request-0001", e.gate, e.staff, s.Credential))
-	if retry.Outcome != Admitted || !retry.Replay || !retry.DecidedAt.Equal(first.DecidedAt) || retry.FirstGate != "North" {
+	if retry.Outcome != Admitted || !retry.Replay || !retry.DecidedAt.Equal(first.DecidedAt) || retry.FirstGate != "North" ||
+		retry.HolderName != first.HolderName || retry.HolderAge != first.HolderAge {
 		t.Fatalf("retry %+v", retry)
 	}
 	var admissions, attempts int

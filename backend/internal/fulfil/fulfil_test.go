@@ -176,7 +176,7 @@ func TestPaidOrderForThreeDeliversThreePDFs(t *testing.T) {
 	var sealedRow []byte
 	_ = e.pool.QueryRow(ctx, `SELECT credential_sealed FROM ticket WHERE order_id = $1 AND ordinal = 1`, oid).Scan(&sealedRow)
 	s, _ := e.f.Issuer.Open(sealedRow)
-	if !strings.Contains(string(m.Attachments[0].Data), "/Subtype /Image") || s.Credential == "" {
+	if !strings.Contains(string(m.Attachments[0].Data), "/Subtype/Image") || s.Credential == "" {
 		t.Fatal("ticket PDF without QR")
 	}
 }

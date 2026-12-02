@@ -39,7 +39,8 @@ beforeEach(() => {
 describe('Scanner', () => {
   it('arms one scan, admits, and waits for the next person', async () => {
     const user = userEvent.setup();
-    api.admit.mockResolvedValue({ outcome: 'admitted', message: 'Admit', replay: false, ticket: 'General admission · ticket 1 of 3' });
+    api.admit.mockResolvedValue({ outcome: 'admitted', message: 'Admit', replay: false, ticket: 'General admission · ticket 1 of 3',
+      holder_name: 'Ayesha Rahman', holder_age: 23 });
     renderScanner();
     expect(screen.getByText('Loading your gates…')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'read QR' }));
@@ -50,6 +51,7 @@ describe('Scanner', () => {
     await user.click(screen.getByRole('button', { name: 'read QR' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Admit');
     expect(screen.getByRole('status')).toHaveTextContent('General admission · ticket 1 of 3');
+    expect(screen.getByRole('status')).toHaveTextContent('Check photo ID: Ayesha Rahman, age 23');
     expect(screen.getByText('camera off')).toBeInTheDocument();
     expect(api.admit).toHaveBeenCalledWith({ gate_id: 'g1', device_id: 'dev-test-device', request_id: 'req-1', qr: 'https://gate.test/scan#cred' });
     expect(beep).toHaveBeenCalledWith(true);

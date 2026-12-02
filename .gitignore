@@ -5,6 +5,8 @@
 /backend/coverage.out
 /backend/coverage.txt
 /backend/bin/
+# Ticket previews: go test ./internal/tickets -run TestRenderGolden -update
+/backend/internal/tickets/testdata/
 
 # Frontend
 node_modules/

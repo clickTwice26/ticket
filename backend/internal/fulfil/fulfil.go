@@ -92,19 +92,32 @@ type ticketRow struct {
 	OrderRef   string    `db:"public_ref"`
 	Title      string    `db:"title"`
 	Organizer  string    `db:"organizer"`
-	Venue      string    `db:"venue"`
+	VenueName  string    `db:"venue_name"`
+	VenueCity  string    `db:"venue_address"`
+	Lineup     []string  `db:"lineup"`
 	StartsAt   time.Time `db:"starts_at"`
+	GatesOpen  time.Time `db:"gates_open"`
+	GatesClose time.Time `db:"gates_close"`
 	TimeZone   string    `db:"time_zone"`
 	TicketType string    `db:"ticket_type"`
+	PriceMinor int64     `db:"price_minor"`
+	Currency   string    `db:"currency"`
+	Holder     string    `db:"purchaser_name"`
+	Age        int       `db:"age"`
+	Phone      string    `db:"phone"`
+	Email      string    `db:"email"`
 }
 
 func (f *Fulfiller) tickets(ctx context.Context, orderID string) ([]ticketRow, error) {
 	return dbx.All[ticketRow](ctx, f.DB, `
 		SELECT t.id::text, t.ordinal, count(*) OVER ()::int AS of, t.credential_sealed, t.credential_version,
 			EXISTS (SELECT 1 FROM ticket_document d WHERE d.ticket_id = t.id AND d.version = t.credential_version) AS rendered,
-			o.public_ref, e.title, e.organizer,
-			e.venue_name || CASE WHEN e.venue_address <> '' THEN ', ' || e.venue_address ELSE '' END AS venue,
-			e.starts_at, e.time_zone, tt.name AS ticket_type
+			o.public_ref, e.title, e.organizer, e.venue_name, e.venue_address, e.lineup, e.starts_at,
+			-- the same defaults the gate scanner applies (admissions.ticketColumns)
+			coalesce(e.admission_opens_at, e.starts_at - interval '3 hours') AS gates_open,
+			coalesce(e.admission_closes_at, e.starts_at + interval '12 hours') AS gates_close,
+			e.time_zone, tt.name AS ticket_type, tt.price_minor, o.currency,
+			o.purchaser_name, o.age, o.phone, o.email
 		FROM ticket t
 		JOIN ticket_order o ON o.id = t.order_id
 		JOIN event e ON e.id = o.event_id
@@ -129,8 +142,11 @@ func (f *Fulfiller) render(ctx context.Context, orderID string) error {
 			return err
 		}
 		pdf, err := tickets.Render(tickets.Doc{
-			Organizer: t.Organizer, EventTitle: t.Title, StartsAt: t.StartsAt, TimeZone: t.TimeZone, Venue: t.Venue,
-			TicketType: t.TicketType, Ordinal: t.Ordinal, Of: t.Of, OrderRef: t.OrderRef,
+			Organizer: t.Organizer, EventTitle: t.Title, StartsAt: t.StartsAt, GatesOpen: t.GatesOpen, GatesClose: t.GatesClose,
+			TimeZone: t.TimeZone, VenueName: t.VenueName, VenueCity: t.VenueCity, Lineup: t.Lineup,
+			TicketType: t.TicketType, PriceMinor: t.PriceMinor, Currency: t.Currency,
+			Ordinal: t.Ordinal, Of: t.Of, OrderRef: t.OrderRef,
+			HolderName: t.Holder, HolderAge: t.Age, HolderPhone: t.Phone, HolderEmail: t.Email,
 			FallbackCode: s.Fallback, QRContent: f.GateOrigin + "/scan#" + s.Credential,
 		})
 		if err != nil {

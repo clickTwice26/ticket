@@ -86,4 +86,7 @@ func TestIsUniqueViolation(t *testing.T) {
 	if !dbx.IsUniqueViolation(err, "u_n") || dbx.IsUniqueViolation(err, "other") || dbx.IsUniqueViolation(errors.New("x"), "u_n") {
 		t.Fatalf("IsUniqueViolation wrong for %v", err)
 	}
+	if !dbx.IsUUID("01234567-89ab-cdef-0123-456789ABCDEF") || dbx.IsUUID("") || dbx.IsUUID("not-a-uuid") {
+		t.Fatal("IsUUID wrong")
+	}
 }

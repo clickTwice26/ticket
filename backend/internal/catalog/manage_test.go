@@ -46,6 +46,9 @@ func TestSetCapacityRedistributesAndRespectsCommitted(t *testing.T) {
 	if err := catalog.SetCapacity(ctx, pool, sys, "00000000-0000-0000-0000-000000000000", 1); !errors.Is(err, catalog.ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
 	}
+	if err := catalog.SetCapacity(ctx, pool, sys, "not-a-uuid", 1); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("bad uuid: %v", err)
+	}
 	pgtest.EachFault(t, pool, func(db dbx.DB) error { return catalog.SetCapacity(ctx, db, sys, ids.EventID, 20) }, func(int, error) {})
 }
 
@@ -62,18 +65,25 @@ func TestUpdateDetails(t *testing.T) {
 	ctx := t.Context()
 	pool := pgtest.Pool(t)
 	ids := pgtest.CreateEvent(t, pool, pgtest.Event{Slug: "live"})
-	if err := catalog.Update(ctx, pool, sys, ids.EventID, details()); err != nil {
+	d0 := details()
+	d0.Lineup = []string{"  Band A ", "", "  "}
+	if err := catalog.Update(ctx, pool, sys, ids.EventID, d0); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := catalog.GetEvent(ctx, pool, "live")
-	if e.Title != "Renamed" || e.MaxPerOrder != 6 || e.MinAge != 18 || e.Tiers[0].PriceMinor != 200000 || len(e.Lineup) != 0 {
+	if e.Title != "Renamed" || e.MaxPerOrder != 6 || e.MinAge != 18 || e.Tiers[0].PriceMinor != 200000 || len(e.Lineup) != 1 || e.Lineup[0] != "Band A" {
 		t.Fatalf("event %+v", e)
 	}
 	bad := []func(*catalog.Details){
 		func(d *catalog.Details) { d.TimeZone = "Mars/Olympus" },
+		func(d *catalog.Details) { d.TimeZone = " " },
 		func(d *catalog.Details) { d.Title = " " },
+		func(d *catalog.Details) { d.Organizer = "  " },
+		func(d *catalog.Details) { d.VenueName = "  " },
 		func(d *catalog.Details) { d.MaxPerOrder = 99 },
 		func(d *catalog.Details) { d.SaleClosesAt = d.SaleOpensAt },
+		func(d *catalog.Details) { d.PriceMinor = -1 },
+		func(d *catalog.Details) { d.Lineup = []string{string(make([]byte, 121))} },
 	}
 	for i, mutate := range bad {
 		d := details()
@@ -84,6 +94,9 @@ func TestUpdateDetails(t *testing.T) {
 	}
 	if err := catalog.Update(ctx, pool, sys, "00000000-0000-0000-0000-000000000000", details()); !errors.Is(err, catalog.ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
+	}
+	if err := catalog.Update(ctx, pool, sys, "not-a-uuid", details()); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("bad uuid: %v", err)
 	}
 	pgtest.EachFault(t, pool, func(db dbx.DB) error { return catalog.Update(ctx, db, sys, ids.EventID, details()) }, func(int, error) {})
 }

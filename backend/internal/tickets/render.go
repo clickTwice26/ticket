@@ -6,7 +6,8 @@ import (
 	"image"
 	"strings"
 	"time"
-	_ "time/tzdata" // event time zones must not depend on the host's zoneinfo
+	_ "time/tzdata"
+	"unicode/utf8" // event time zones must not depend on the host's zoneinfo
 
 	"github.com/skip2/go-qrcode"
 	"github.com/tdewolff/canvas"
@@ -94,7 +95,7 @@ func layout(d Doc) (*canvas.Canvas, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tickets: time zone %q: %w", d.TimeZone, err)
 	}
-	// Level Q (25%) survives creases, smudges and a dim phone screen. The
+	// Level H (30%) survives creases, smudges and a dim phone screen. The
 	// quiet zone is drawn as part of the plate.
 	qr, err := qrcode.New(d.QRContent, qrcode.High)
 	if err != nil {
@@ -205,10 +206,10 @@ func (p *page) venueCard(d Doc) {
 	p.pin(right-w-14, 153.5)
 	city := strings.ToUpper(d.VenueCity)
 	size, city := p.fit(city, 35, 18, 0.35, width)
-	p.tracked(p.latin(size, offWhite), city, 0.35, right, 202, canvas.Right)
+	p.tracked(p.faceFor(city, size, offWhite), city, 0.35, right, 202, canvas.Right)
 	name := strings.ToUpper(d.VenueName)
 	size, name = p.fit(name, 13, 8, 0.78, width)
-	p.tracked(p.latin(size, offWhite), name, 0.78, right, 220, canvas.Right)
+	p.tracked(p.faceFor(name, size, offWhite), name, 0.78, right, 220, canvas.Right)
 	if bn, ok := venueBangla[city+"|"+strings.ToUpper(d.VenueName)]; ok {
 		p.text(p.bangla(15, gold, true), bn, right, 241, canvas.Right)
 	}
@@ -218,7 +219,7 @@ func (p *page) venueCard(d Doc) {
 func (p *page) eventBy(d Doc) {
 	const x, logoY = 397.0, 374.0
 	org := strings.ToUpper(d.Organizer)
-	label, name := p.latin(10, offWhite), p.latin(16, gold)
+	label, name := p.latin(10, offWhite), p.faceFor(org, 16, gold)
 	lw := p.trackedWidth(label, "AN EVENT BY", 2.4)
 	nw := p.trackedWidth(name, org, 0.96)
 	start := x - (lw+10+36+10+nw)/2
@@ -291,7 +292,7 @@ func (p *page) ticket(d Doc, qr [][]bool) {
 	p.tracked(p.latin(6.65, offWhite), "AN EVENT BY", 1.46, 459.45, 858.26, canvas.Left)
 	org := strings.ToUpper(d.Organizer)
 	size, org := p.fit(org, 11.3, 7, 0.57, 548-459.45)
-	p.tracked(p.latin(size, gold), org, 0.57, 459.45, 873.55, canvas.Left)
+	p.tracked(p.faceFor(org, size, gold), org, 0.57, 459.45, 873.55, canvas.Left)
 
 	p.holder(d)
 	p.lineup(d)
@@ -318,7 +319,7 @@ func (p *page) holder(d Doc) {
 	for _, f := range fields {
 		p.tracked(p.latin(6.65, gold), f.label, 1.6, f.x, f.y, canvas.Left)
 		size, v := p.fit(f.value, 9.6, 6, 0, fieldW)
-		p.text(p.latin(size, offWhite), v, f.x, f.y+12.5, canvas.Left)
+		p.text(p.faceFor(v, size, offWhite), v, f.x, f.y+12.5, canvas.Left)
 		p.fill(offWhite, 0.4, canvas.Rectangle(mm(fieldW), mm(0.66)), f.x, f.y+16.2)
 	}
 }
@@ -353,7 +354,8 @@ func (p *page) lineup(d Doc) {
 			p.image(img, x, bottom-s, s)
 		} else {
 			p.fill(ink, 1, canvas.Rectangle(mm(s), mm(s)), x, bottom-s)
-			p.text(p.latin(s*0.45, gold), initials(name), mid, bottom-s*0.33, canvas.Center)
+			in := initials(name)
+			p.text(p.faceFor(in, s*0.45, gold), in, mid, bottom-s*0.33, canvas.Center)
 		}
 		face, track, maxW := 6.98, 0.14, pitch
 		col := offWhite
@@ -369,7 +371,8 @@ func (p *page) lineup(d Doc) {
 func initials(name string) string {
 	var b strings.Builder
 	for _, w := range strings.Fields(name) {
-		b.WriteString(w[:1])
+		r, _ := utf8.DecodeRuneInString(w)
+		b.WriteRune(r)
 	}
 	return b.String()
 }

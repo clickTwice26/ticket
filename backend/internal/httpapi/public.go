@@ -18,6 +18,7 @@ import (
 	"kachim/backend/internal/fulfil"
 	"kachim/backend/internal/orders"
 	"kachim/backend/internal/payments"
+	"kachim/backend/internal/ratelimit"
 	"kachim/backend/internal/session"
 	"kachim/backend/internal/tickets"
 )
@@ -31,6 +32,8 @@ type PublicDeps struct {
 	Origin string
 	Checks []Check
 	Logger *slog.Logger
+	// Limiter enforces Redis-backed rate limits; nil disables rate limiting.
+	Limiter *ratelimit.Limiter
 	// Payments runs checkout and settlement for the configured gateway.
 	Payments *payments.Service
 	// FakeGatewayPage serves the fake gateway's hosted page in development;
@@ -45,11 +48,11 @@ type PublicDeps struct {
 // are not registered here, so they cannot be reached through this listener.
 func NewPublic(d PublicDeps) http.Handler {
 	p := &public{d}
-	mux := baseMux(d.Checks)
-	get(mux, "/api/v1/session", p.session)
+	mux := baseMux()
+	get(mux, "/api/v1/session", limitByIP(d.Limiter, d.Logger, "session", 60, time.Minute, p.session))
 	get(mux, "/api/v1/events/{slug}/availability", p.availability)
 	get(mux, "/api/v1/events/{slug}/quote", p.quote)
-	post(mux, "/api/v1/orders", p.protect(p.createOrder))
+	post(mux, "/api/v1/orders", p.protect(limitByIP(d.Limiter, d.Logger, "orders", 15, time.Minute, p.createOrder)))
 	get(mux, "/api/v1/orders/{ref}", p.getOrder)
 	post(mux, "/api/v1/orders/{ref}/cancel", p.protect(p.cancelOrder))
 	post(mux, "/api/v1/orders/{ref}/checkout", p.protect(p.checkout))
@@ -59,14 +62,14 @@ func NewPublic(d PublicDeps) http.Handler {
 		mux.Handle("/payments/fake/pay/{ref}", d.FakeGatewayPage)
 	}
 	get(mux, "/api/v1/tickets/{id}/pdf", p.ticketPDF)
-	post(mux, "/api/v1/pickup/exchange", p.protect(p.pickupExchange))
+	post(mux, "/api/v1/pickup/exchange", p.protect(limitByIP(d.Limiter, d.Logger, "pickup", 20, 5*time.Minute, p.pickupExchange)))
 	get(mux, "/api/v1/pickup", p.pickupList)
 	post(mux, "/api/v1/orders/{ref}/resend", p.protect(p.resend))
 	if d.DevOutbox != nil {
 		mux.Handle("/dev/outbox", d.DevOutbox)
 		mux.Handle("/dev/outbox/", d.DevOutbox)
 	}
-	return withDefaults(d.Sessions.LoadAndSave(mux))
+	return withProbes(d.Checks, d.Sessions, mux)
 }
 
 type public struct{ PublicDeps }
@@ -408,6 +411,8 @@ func (p *public) checkout(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, payments.ErrHoldEnded):
 		writeError(w, http.StatusConflict, "hold_ended", "This order is no longer on hold, or too little time is left to pay.")
+	case errors.Is(err, payments.ErrCheckoutInProgress):
+		writeError(w, http.StatusConflict, "payment_in_progress", "Payment is already starting. Wait a moment and try again.")
 	case errors.Is(err, payments.ErrGatewayUnavailable):
 		p.Logger.Warn("payment start failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "payment_unavailable",
@@ -432,7 +437,13 @@ func (p *public) paymentNotify(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Notification too large.")
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "Notification too large.")
+			return
+		}
+		p.Logger.Warn("payment notification read failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "retry", "Please retry this notification.")
 		return
 	}
 	err = p.Payments.Notify(r.Context(), body)

@@ -63,7 +63,8 @@ func TestQRDecodesFromThePage(t *testing.T) {
 	px := func(v float64) int { return int(v * dpi / 96) }
 	plate := img.SubImage(image.Rect(px(590), px(915), px(718), px(1036)))
 	bmp, _ := gozxing.NewBinaryBitmapFromImage(plate)
-	res, err := gozxingqr.NewQRCodeReader().Decode(bmp, nil)
+	hints := map[gozxing.DecodeHintType]any{gozxing.DecodeHintType_TRY_HARDER: true}
+	res, err := gozxingqr.NewQRCodeReader().Decode(bmp, hints)
 	if err != nil || res.GetText() != d.QRContent {
 		t.Fatalf("decoded %v %v", res, err)
 	}
@@ -86,6 +87,7 @@ func TestLayoutVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Lineup = nil
+	d.HolderName = "নুসরাত জাহান"
 	if _, err := Render(d); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +163,7 @@ func TestWording(t *testing.T) {
 	if amount(62000) != "620" || amount(62050) != "620.50" {
 		t.Error("amount")
 	}
-	if initials("FIROZE JONG") != "FJ" {
+	if initials("FIROZE JONG") != "FJ" || initials("মেঘদল ব্যান্ড") != "মব" {
 		t.Error("initials")
 	}
 }

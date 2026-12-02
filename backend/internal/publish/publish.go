@@ -138,11 +138,21 @@ func write(dir string, snap Snapshot) error {
 	return writeAtomic(filepath.Join(dir, "event.json"), data)
 }
 
-// writeAtomic writes a sibling temporary file and renames it over path, so
-// readers see either the old file or the new one, never a partial write.
+var syncFile = (*os.File).Sync
+
+// writeAtomic writes and fsyncs a sibling temporary file and renames it over
+// path, so readers see either the old file or the new one, never a partial write.
 func writeAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	serr := syncFile(f)
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)

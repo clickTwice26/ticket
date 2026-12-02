@@ -67,16 +67,32 @@ func (p *page) tracked(face *canvas.FontFace, s string, track, x, y float64, ali
 	return w
 }
 
+func hasBangla(s string) bool {
+	for _, r := range s {
+		if r >= 0x0980 && r <= 0x09FF {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *page) faceFor(s string, size float64, col color.RGBA) *canvas.FontFace {
+	if hasBangla(s) {
+		return p.bangla(size, col, false)
+	}
+	return p.latin(size, col)
+}
+
 // fit returns the largest size from size down to minSize at which s fits in
 // width; below that it shortens s with an ellipsis. Long names and emails
 // therefore stay inside their field instead of running over the artwork.
 func (p *page) fit(s string, size, minSize, track, width float64) (float64, string) {
 	for ; size > minSize; size -= 0.25 {
-		if p.trackedWidth(p.latin(size, ink), s, track) <= width {
+		if p.trackedWidth(p.faceFor(s, size, ink), s, track) <= width {
 			return size, s
 		}
 	}
-	face := p.latin(minSize, ink)
+	face := p.faceFor(s, minSize, ink)
 	if p.trackedWidth(face, s, track) <= width {
 		return minSize, s
 	}

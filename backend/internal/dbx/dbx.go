@@ -5,10 +5,18 @@ package dbx
 import (
 	"context"
 	"errors"
+	"regexp"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// IsUUID reports whether s is a canonical UUID string. Checking untrusted IDs
+// before querying uuid columns lets PostgreSQL use primary-key indexes without
+// casting columns to text or surfacing syntax errors as 500s.
+func IsUUID(s string) bool { return uuidPattern.MatchString(s) }
 
 // DB is a pool, a connection or a transaction.
 type DB interface {

@@ -364,8 +364,11 @@ func TestSupportAndFinanceActions(t *testing.T) {
 	if r := support.write("/api/v1/ops/orders/"+ref+"/refund", map[string]string{"reason": "x"}, ""); r.status != 403 {
 		t.Fatalf("support refund %d", r.status)
 	}
-	if r := finance.write("/api/v1/ops/orders/"+ref+"/refund", map[string]string{"reason": "x"}, ""); r.status != 409 || r.errCode() != "not_valid" {
+	if r := finance.write("/api/v1/ops/orders/"+ref+"/refund", map[string]string{"reason": "refund with void"}, ""); r.status != 200 {
 		t.Fatalf("refund with a void ticket %d %v", r.status, r.body)
+	}
+	if r := finance.write("/api/v1/ops/orders/"+ref+"/refund", map[string]string{"reason": "again"}, ""); r.status != 409 || r.errCode() != "not_valid" {
+		t.Fatalf("refund already refunded %d %v", r.status, r.body)
 	}
 	orderID2, ref2 := e.paidOrder(1)
 	if r := finance.write("/api/v1/ops/orders/"+ref2+"/refund", map[string]string{"reason": "event clash"}, ""); r.status != 200 {
@@ -378,7 +381,7 @@ func TestSupportAndFinanceActions(t *testing.T) {
 		t.Fatalf("refund bad json %d", r.status)
 	}
 	fin := finance.do("GET", "/api/v1/ops/finance", nil, nil)
-	if fin.body["balanced"] != true || len(fin.body["queue"].([]any)) != 1 {
+	if fin.body["balanced"] != true || len(fin.body["queue"].([]any)) != 2 {
 		t.Fatalf("finance %v", fin.body)
 	}
 	// An admitted order goes to a supervisor instead of being refunded.
@@ -393,6 +396,7 @@ func TestSupportAndFinanceActions(t *testing.T) {
 	}
 	// An order whose payment was refunded already has nothing left to refund.
 	_, _ = e.pool.Exec(context.Background(), `UPDATE ticket SET status = 'valid' WHERE order_id = $1`, orderID2)
+	_, _ = e.pool.Exec(context.Background(), `UPDATE ticket_order SET status = 'paid' WHERE id = $1`, orderID2)
 	if r := finance.write("/api/v1/ops/orders/"+ref2+"/refund", map[string]string{"reason": "again"}, ""); r.status != 409 || r.errCode() != "no_payment" {
 		t.Fatalf("no payment %d %v", r.status, r.body)
 	}
@@ -676,5 +680,58 @@ func TestSessionStoreFailuresAtSignInAndOut(t *testing.T) {
 	fail = true
 	if r := b.write("/api/v1/staff/login", map[string]string{"email": "org@example.org", "password": staffPassword}, ""); r.status != 500 {
 		t.Fatalf("renew failure %d %v", r.status, r.body)
+	}
+}
+
+func TestStaffInputValidationAndCSRFAndReplayConflict(t *testing.T) {
+	e := newStaffEnv(t, false)
+	e.enroll("org@example.org", "organizer")
+	victim := e.enroll("v@example.org", "gate")
+
+	// Sign-in rotates CSRF token: the pre-login token must be rejected afterward.
+	b := e.browser()
+	if r := b.write("/api/v1/staff/login", map[string]string{"email": "org@example.org", "password": staffPassword}, ""); r.status != 200 {
+		t.Fatalf("login %d", r.status)
+	}
+	if r := b.write("/api/v1/ops/events/live/gates", map[string]string{"name": "East"}, ""); r.status != 403 || r.errCode() != "bad_csrf" {
+		t.Fatalf("stale pre-login csrf accepted: %d %v", r.status, r.body)
+	}
+	b.startSession()
+
+	// Blank gate name and whitespace-only disable reason return 422, not 500.
+	if r := b.write("/api/v1/ops/events/live/gates", map[string]string{"name": "   "}, ""); r.status != 422 || r.errCode() != "invalid" {
+		t.Fatalf("blank gate: %d %v", r.status, r.body)
+	}
+	if r := b.write("/api/v1/ops/staff/"+victim+"/disable", map[string]string{"reason": "   "}, ""); r.status != 422 || r.errCode() != "reason_required" {
+		t.Fatalf("blank disable reason: %d %v", r.status, r.body)
+	}
+
+	// Non-UUID gate_id returns 403 gate_not_assigned; replay mismatch returns 409 replay_conflict.
+	north := b.write("/api/v1/ops/events/live/gates", map[string]string{"name": "North"}, "").body["id"].(string)
+	south := b.write("/api/v1/ops/events/live/gates", map[string]string{"name": "South"}, "").body["id"].(string)
+	_, ref := e.paidOrder(1)
+	var sealed []byte
+	_ = e.pool.QueryRow(context.Background(), `SELECT t.credential_sealed FROM ticket t JOIN ticket_order o ON o.id = t.order_id WHERE o.public_ref = $1`, ref).Scan(&sealed)
+	sec, _ := e.iss.Open(sealed)
+	if r := b.write("/api/v1/admissions", map[string]string{"gate_id": "not-a-uuid", "device_id": "device-north",
+		"request_id": "request-0001", "qr": staffOrigin + "/scan#" + sec.Credential}, ""); r.status != 403 || r.errCode() != "gate_not_assigned" {
+		t.Fatalf("bad gate uuid: %d %v", r.status, r.body)
+	}
+	if r := b.write("/api/v1/admissions", map[string]string{"gate_id": north, "device_id": "device-north",
+		"request_id": "request-0001", "qr": staffOrigin + "/scan#" + sec.Credential}, ""); r.status != 200 {
+		t.Fatalf("first admit: %d %v", r.status, r.body)
+	}
+	if r := b.write("/api/v1/admissions", map[string]string{"gate_id": south, "device_id": "device-north",
+		"request_id": "request-0001", "qr": staffOrigin + "/scan#" + sec.Credential}, ""); r.status != 409 || r.errCode() != "replay_conflict" {
+		t.Fatalf("replay conflict: %d %v", r.status, r.body)
+	}
+
+	// Event with 0 shards returns 404 not_found on capacity update, not 500.
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO event (slug, title, organizer, venue_name, starts_at, time_zone, currency, capacity, max_per_order, sale_opens_at, sale_closes_at)
+		VALUES ('empty', 'Empty', 'Org', 'Venue', now() + interval '1 day', 'Asia/Dhaka', 'BDT', 0, 4, now() - interval '1 hour', now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.write("/api/v1/ops/events/empty/capacity", map[string]int{"capacity": 10}, ""); r.status != 404 || r.errCode() != "not_found" {
+		t.Fatalf("0-shard capacity: %d %v", r.status, r.body)
 	}
 }

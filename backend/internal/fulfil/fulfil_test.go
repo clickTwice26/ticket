@@ -280,7 +280,7 @@ func TestEveryFailurePointIsRetried(t *testing.T) {
 	// operations (claim, retry, done) surface errors. Fail each call in turn.
 	e.out.fail = errors.New("relay down") // so some jobs take the Retry path
 	for failAt := 1; ; failAt++ {
-		_, _ = e.pool.Exec(ctx, `UPDATE outbox_job SET status = 'ready', run_at = now(), lease_until = NULL`)
+		_, _ = e.pool.Exec(ctx, `UPDATE outbox_job SET status = 'ready', attempts = 0, run_at = now(), lease_until = NULL`)
 		f := pgtest.NewFaulty(e.pool, failAt)
 		_, _ = with(f).Run(ctx, 10)
 		if !f.Injected() {
@@ -288,7 +288,7 @@ func TestEveryFailurePointIsRetried(t *testing.T) {
 		}
 	}
 	e.out.fail = nil
-	_, _ = e.pool.Exec(ctx, `UPDATE outbox_job SET status = 'ready', run_at = now(), lease_until = NULL WHERE status <> 'done'`)
+	_, _ = e.pool.Exec(ctx, `UPDATE outbox_job SET status = 'ready', attempts = 0, run_at = now(), lease_until = NULL WHERE status <> 'done'`)
 	e.drain()
 	if e.count(`SELECT count(*) FROM outbox_job WHERE status <> 'done'`) != 0 {
 		t.Fatal("jobs left over")
@@ -337,5 +337,48 @@ func TestReissuedTicketIsRenderedAndDeliveredAgain(t *testing.T) {
 	e.drain()
 	if len(e.out.emails) != 2 {
 		t.Fatalf("%d emails after a repeated render", len(e.out.emails))
+	}
+	// Voiding one ticket and reissuing the other still gets a distinct delivery
+	// key (no version-sum collision) and keeps "1 of 2" numbering.
+	var t1 string
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM ticket WHERE order_id = $1 AND ordinal = 1`, oid).Scan(&t1)
+	if err := ticketops.Void(ctx, e.pool, staffID, ticketID, "partial void"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ticketops.Reissue(ctx, e.pool, e.f.Issuer, staffID, t1, "reissue remaining"); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	if len(e.out.emails) != 3 || len(e.out.emails[2].Attachments) != 1 || e.out.emails[2].Attachments[0].Name != "ticket-1-of-2.pdf" {
+		t.Fatalf("after void+reissue: emails=%d atts=%+v", len(e.out.emails), e.out.emails[len(e.out.emails)-1].Attachments)
+	}
+	// Voiding the final ticket skips render/email/sms without issuing a pickup link.
+	if err := ticketops.Void(ctx, e.pool, staffID, t1, "void all"); err != nil {
+		t.Fatal(err)
+	}
+	_ = outbox.Enqueue(ctx, e.pool, "render_tickets", oid, oid+":all-void")
+	_ = outbox.Enqueue(ctx, e.pool, "deliver_email", oid, oid+":all-void-email")
+	_ = outbox.Enqueue(ctx, e.pool, "deliver_sms", oid, oid+":all-void-sms")
+	e.drain()
+	if len(e.out.emails) != 3 || len(e.out.sms) != 3 {
+		t.Fatalf("all-void order should not send: emails=%d sms=%d", len(e.out.emails), len(e.out.sms))
+	}
+	// Non-paid orders are refused by Resend.
+	o, _, err := orders.Reserve(ctx, e.pool, orders.Request{EventSlug: "live", BuyerID: "unpaid-buyer", IdempotencyKey: "key-unpaid01",
+		Input: orders.Input{Quantity: 1, Name: "Unpaid", Email: "u@example.com", Phone: "+8801711000001", Age: 25}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Resend(ctx, e.pool, o.ID); !errors.Is(err, ErrNotPaid) {
+		t.Fatalf("Resend unpaid order = %v, want ErrNotPaid", err)
+	}
+	if got := originHost("http://localhost:8088/"); got != "localhost" {
+		t.Fatalf("originHost with port = %q", got)
+	}
+	if got := originHost("://bad"); got != "tickets.local" {
+		t.Fatalf("originHost fallback = %q", got)
+	}
+	if venueCity("1 Test Road, Dhaka") != "Dhaka" || venueCity("Khulna") != "Khulna" || venueCity(" , ") != "" {
+		t.Fatal("venueCity")
 	}
 }

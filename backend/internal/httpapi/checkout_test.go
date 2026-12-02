@@ -104,6 +104,11 @@ func TestCheckoutErrors(t *testing.T) {
 	if r := b.do("POST", "/api/v1/orders/"+ref+"/checkout", nil, nil); r.status != 403 {
 		t.Fatalf("unprotected checkout: %d", r.status)
 	}
+	_, _ = pool.Exec(t.Context(), `INSERT INTO payment_attempt (merchant_ref, order_id, provider, amount_minor, currency, status)
+		SELECT 'KC-STARTING', id, 'fake', total_minor, currency, 'starting' FROM ticket_order WHERE public_ref = $1`, ref)
+	if r := b.write("/api/v1/orders/"+ref+"/checkout", nil, ""); r.status != 409 || r.errCode() != "payment_in_progress" {
+		t.Fatalf("starting: %d %v", r.status, r.body)
+	}
 	_, _ = pool.Exec(t.Context(), `UPDATE ticket_order SET expires_at = now() - interval '1 second'`)
 	if r := b.write("/api/v1/orders/"+ref+"/checkout", nil, ""); r.status != 409 || r.errCode() != "hold_ended" {
 		t.Fatalf("expired: %d %v", r.status, r.body)
@@ -219,7 +224,20 @@ func TestPaymentNotifications(t *testing.T) {
 	if r := b2.do("POST", "/payments/notify/fake", `{"invoice_number":"FAKE-unknown"}`, nil); r.status != 404 {
 		t.Fatalf("unknown: %d", r.status)
 	}
-	if !strings.Contains(logs.String(), "payment notification failed") || !strings.Contains(logs.String(), "payment notification rejected") {
+	// Non-size body read error asks the provider to retry (503), not 413.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/payments/notify/fake", errBody{})
+	h.ServeHTTP(rec, req)
+	if rec.Code != 503 {
+		t.Fatalf("read error status = %d", rec.Code)
+	}
+	if !strings.Contains(logs.String(), "payment notification failed") || !strings.Contains(logs.String(), "payment notification rejected") ||
+		!strings.Contains(logs.String(), "payment notification read failed") {
 		t.Fatalf("logs %s", logs.String())
 	}
 }
+
+type errBody struct{}
+
+func (errBody) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+func (errBody) Close() error             { return nil }

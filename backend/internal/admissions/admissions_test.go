@@ -92,6 +92,17 @@ func TestFirstScanAdmitsAndLaterScansSeeIt(t *testing.T) {
 		retry.HolderName != first.HolderName || retry.HolderAge != first.HolderAge {
 		t.Fatalf("retry %+v", retry)
 	}
+	// Reusing a request_id for a different gate, method, or ticket is rejected.
+	other, _ := e.ticket()
+	for name, bad := range map[string]Scan{
+		"other gate":   scan("device-north", "request-0001", e.gate2, e.staff, s.Credential),
+		"other method": {DeviceID: "device-north", RequestID: "request-0001", GateID: e.gate, StaffID: e.staff, Code: s.Fallback},
+		"other ticket": scan("device-north", "request-0001", e.gate, e.staff, other.Credential),
+	} {
+		if _, err := Admit(ctx, e.pool, gateOrigin, bad); !errors.Is(err, ErrReplayConflict) {
+			t.Errorf("replay conflict (%s): err = %v", name, err)
+		}
+	}
 	var admissions, attempts int
 	_ = e.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM admission), (SELECT count(*) FROM scan_attempt)`).Scan(&admissions, &attempts)
 	if admissions != 1 || attempts != 2 {
@@ -134,6 +145,15 @@ func TestMalformedScansAreRejectedWithoutRecording(t *testing.T) {
 		if _, err := Admit(ctx, e.pool, gateOrigin, b); !errors.Is(err, ErrBadScan) {
 			t.Errorf("%+v: err = %v", b, err)
 		}
+	}
+	if _, err := Admit(ctx, e.pool, gateOrigin, scan("short", "request-0001", e.gate, e.staff, s.Credential)); !errors.Is(err, ErrBadScan) {
+		t.Errorf("short device_id: err = %v", err)
+	}
+	if _, err := Admit(ctx, e.pool, gateOrigin, scan("device-north", "bad", e.gate, e.staff, s.Credential)); !errors.Is(err, ErrBadScan) {
+		t.Errorf("short request_id: err = %v", err)
+	}
+	if _, err := Admit(ctx, e.pool, gateOrigin, scan("device-north", "request-0001", "not-a-uuid", e.staff, s.Credential)); !errors.Is(err, ErrGate) {
+		t.Errorf("bad gate_id uuid: err = %v", err)
 	}
 	var attempts int
 	_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM scan_attempt`).Scan(&attempts)

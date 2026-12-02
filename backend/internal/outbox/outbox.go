@@ -31,34 +31,43 @@ func Enqueue(ctx context.Context, db dbx.DB, kind, orderID, dedupe string) error
 }
 
 // Claim leases up to limit due jobs: ready ones, and running ones whose lease
-// expired (their worker died).
+// expired (their worker died). Jobs whose lease expired after MaxAttempts are
+// marked failed instead of being retried forever.
 func Claim(ctx context.Context, db dbx.DB, limit int, lease time.Duration) ([]Job, error) {
+	if _, err := db.Exec(ctx, `UPDATE outbox_job
+		SET status = 'failed', lease_until = NULL,
+			last_error = coalesce(last_error, 'worker lease expired'), updated_at = now()
+		WHERE status = 'running' AND lease_until < now() AND attempts >= $1`, MaxAttempts); err != nil {
+		return nil, err
+	}
 	return dbx.All[Job](ctx, db, `
 		WITH due AS (
 			SELECT id FROM outbox_job
-			WHERE (status = 'ready' AND run_at <= now()) OR (status = 'running' AND lease_until < now())
+			WHERE ((status = 'ready' AND run_at <= now()) OR (status = 'running' AND lease_until < now()))
+				AND attempts < $3
 			ORDER BY run_at LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
 		UPDATE outbox_job j SET status = 'running', attempts = j.attempts + 1,
 			lease_until = now() + make_interval(secs => $2), updated_at = now()
 		FROM due WHERE j.id = due.id
-		RETURNING j.id, j.kind, j.order_id::text, j.attempts`, limit, lease.Seconds())
+		RETURNING j.id, j.kind, j.order_id::text, j.attempts`, limit, lease.Seconds(), MaxAttempts)
 }
 
-// Done marks a job finished.
-func Done(ctx context.Context, db dbx.DB, id int64) error {
+// Done marks a job finished if this worker still holds its lease.
+func Done(ctx context.Context, db dbx.DB, j Job) error {
 	_, err := db.Exec(ctx, `UPDATE outbox_job SET status = 'done', lease_until = NULL, last_error = NULL,
-		updated_at = now() WHERE id = $1`, id)
+		updated_at = now() WHERE id = $1 AND status = 'running' AND attempts = $2`, j.ID, j.Attempts)
 	return err
 }
 
 // Retry schedules another try with exponential backoff (30 s doubling, at
-// most an hour), or marks the job failed after MaxAttempts.
+// most an hour), or marks the job failed after MaxAttempts, if this worker
+// still holds its lease.
 func Retry(ctx context.Context, db dbx.DB, j Job, cause error) error {
 	_, err := db.Exec(ctx, `UPDATE outbox_job SET
-			status = CASE WHEN attempts >= $2 THEN 'failed' ELSE 'ready' END,
-			run_at = now() + least(make_interval(secs => 30 * power(2, attempts - 1)), interval '1 hour'),
-			lease_until = NULL, last_error = $3, updated_at = now()
-		WHERE id = $1`, j.ID, MaxAttempts, cause.Error())
+			status = CASE WHEN attempts >= $3 THEN 'failed' ELSE 'ready' END,
+			run_at = now() + least(make_interval(secs => 30 * power(2, least(attempts - 1, 10))), interval '1 hour'),
+			lease_until = NULL, last_error = $4, updated_at = now()
+		WHERE id = $1 AND status = 'running' AND attempts = $2`, j.ID, j.Attempts, MaxAttempts, cause.Error())
 	return err
 }

@@ -6,9 +6,17 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/alexedwards/scs/v2"
+
+	"kachim/backend/internal/ratelimit"
 )
 
 const (
@@ -24,16 +32,24 @@ type Check struct {
 	Fn   func(context.Context) error
 }
 
-func baseMux(checks []Check) *http.ServeMux {
+func baseMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	get(mux, "/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	get(mux, "/api/v1/ready", ready(checks))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "No such API route.")
 	})
 	return mux
+}
+
+// withProbes mounts /api/v1/health and /api/v1/ready outside the session
+// middleware so liveness and readiness probes never touch the session store.
+func withProbes(checks []Check, sessions *scs.SessionManager, app http.Handler) http.Handler {
+	outer := http.NewServeMux()
+	get(outer, "/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	get(outer, "/api/v1/ready", ready(checks))
+	outer.Handle("/", sessions.LoadAndSave(app))
+	return withDefaults(outer)
 }
 
 // get registers a GET (and HEAD) route that answers other methods with a JSON 405.
@@ -108,4 +124,40 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		ip, _, _ := strings.Cut(xff, ",")
+		if ip = strings.TrimSpace(ip); ip != "" {
+			return ip
+		}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func checkLimit(w http.ResponseWriter, r *http.Request, lim *ratelimit.Limiter, logger *slog.Logger, key string, limit int, window time.Duration) bool {
+	ok, retryAfter, err := lim.Allow(r.Context(), key, limit, window)
+	if err != nil {
+		logger.Warn("rate limit unavailable", "err", err, "key", key)
+		return true
+	}
+	if !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests. Please wait a moment and try again.")
+		return false
+	}
+	return true
+}
+
+func limitByIP(lim *ratelimit.Limiter, logger *slog.Logger, bucket string, limit int, window time.Duration, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !checkLimit(w, r, lim, logger, bucket+":ip:"+clientIP(r), limit, window) {
+			return
+		}
+		next(w, r)
+	}
 }

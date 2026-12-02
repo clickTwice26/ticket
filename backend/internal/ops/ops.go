@@ -6,8 +6,10 @@ package ops
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,8 +17,14 @@ import (
 	"kachim/backend/internal/dbx"
 )
 
-// ErrNotFound means no such order, gate or staff member.
-var ErrNotFound = errors.New("ops: not found")
+var (
+	// ErrNotFound means no such order, gate or staff member.
+	ErrNotFound = errors.New("ops: not found")
+	// ErrInvalid means an input field failed validation.
+	ErrInvalid = errors.New("ops: invalid input")
+)
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // Summary is the live sales picture for one event.
 type Summary struct {
@@ -69,13 +77,14 @@ type OrderRow struct {
 // Mask hides most of an email or phone number, for roles that only need to
 // recognize a buyer they have already verified.
 func Mask(s string) string {
-	if at := strings.IndexByte(s, '@'); at > 0 {
-		return s[:1] + strings.Repeat("*", max(at-1, 1)) + s[at:]
+	r := []rune(s)
+	if at := slices.Index(r, '@'); at > 0 {
+		return string(r[:1]) + strings.Repeat("*", max(at-1, 1)) + string(r[at:])
 	}
-	if len(s) > 7 {
-		return s[:4] + strings.Repeat("*", len(s)-7) + s[len(s)-3:]
+	if len(r) > 7 {
+		return string(r[:4]) + strings.Repeat("*", len(r)-7) + string(r[len(r)-3:])
 	}
-	return strings.Repeat("*", len(s))
+	return strings.Repeat("*", len(r))
 }
 
 // Search finds orders by exact reference, email or phone (or, from three
@@ -88,8 +97,8 @@ func Search(ctx context.Context, db dbx.DB, query string, unmasked bool) ([]Orde
 		FROM ticket_order o JOIN order_line l ON l.order_id = o.id
 		WHERE o.public_ref = upper($1) OR lower(o.email) = lower($1)
 			OR o.phone = replace(replace($1, ' ', ''), '-', '')
-			OR (length($1) >= 3 AND o.purchaser_name ILIKE '%' || $1 || '%')
-		ORDER BY o.created_at DESC LIMIT 50`, q)
+			OR (length($1) >= 3 AND o.purchaser_name ILIKE '%' || $2 || '%' ESCAPE '\')
+		ORDER BY o.created_at DESC LIMIT 50`, q, likeEscaper.Replace(q))
 	if err != nil {
 		return nil, err
 	}
@@ -145,19 +154,24 @@ type Detail struct {
 
 // GetDetail returns an order's detail.
 func GetDetail(ctx context.Context, db dbx.DB, ref string, unmasked bool) (Detail, error) {
-	var d Detail
-	err := db.QueryRow(ctx, `SELECT id::text FROM ticket_order WHERE public_ref = upper($1)`, ref).Scan(&d.ID)
+	head, err := dbx.One[struct {
+		ID string `db:"id"`
+		OrderRow
+	}](ctx, db, `
+		SELECT o.id::text, o.public_ref, o.status, o.channel, o.purchaser_name, o.email, o.phone,
+			l.quantity, o.total_minor, o.currency, o.created_at
+		FROM ticket_order o JOIN order_line l ON l.order_id = o.id
+		WHERE o.public_ref = upper($1)`, ref)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
 	if err != nil {
 		return Detail{}, err
 	}
-	rows, err := Search(ctx, db, ref, unmasked)
-	if err != nil {
-		return Detail{}, err
+	if !unmasked {
+		head.Email, head.Phone = Mask(head.Email), Mask(head.Phone)
 	}
-	d.Order = rows[0]
+	d := Detail{ID: head.ID, Order: head.OrderRow}
 	if d.Tickets, err = dbx.All[TicketRow](ctx, db, `
 		SELECT t.id::text, t.ordinal, t.status, t.credential_version, a.admitted_at, g.name AS gate
 		FROM ticket t LEFT JOIN admission a ON a.ticket_id = t.id LEFT JOIN gate g ON g.id = a.gate_id
@@ -180,7 +194,7 @@ func GetDetail(ctx context.Context, db dbx.DB, ref string, unmasked bool) (Detai
 			coalesce(s.name, e.actor_kind) AS actor, e.action, e.object_kind, e.object_id, coalesce(e.reason, '') AS reason
 		FROM audit_event e LEFT JOIN staff s ON e.actor_kind = 'staff' AND s.id::text = e.actor_id
 		WHERE (e.object_kind = 'order' AND e.object_id = $1)
-			OR (e.object_kind = 'ticket' AND e.object_id IN (SELECT id::text FROM ticket WHERE order_id::text = $1))
+			OR (e.object_kind = 'ticket' AND e.object_id IN (SELECT id::text FROM ticket WHERE order_id = $1::uuid))
 		ORDER BY e.id`, d.ID)
 	return d, err
 }
@@ -221,7 +235,7 @@ func Gates(ctx context.Context, db dbx.DB, eventID string) ([]Gate, error) {
 	return dbx.All[Gate](ctx, db, `
 		SELECT g.id::text, g.name, coalesce(array_agg(s.name ORDER BY s.name) FILTER (WHERE s.id IS NOT NULL), '{}') AS staff
 		FROM gate g LEFT JOIN gate_assignment ga ON ga.gate_id = g.id LEFT JOIN staff s ON s.id = ga.staff_id
-		WHERE g.event_id::text = $1 GROUP BY g.id ORDER BY g.name`, eventID)
+		WHERE g.event_id = $1 GROUP BY g.id ORDER BY g.name`, eventID)
 }
 
 // GatesFor lists the gates a staff member may scan at; organizers may scan
@@ -229,17 +243,21 @@ func Gates(ctx context.Context, db dbx.DB, eventID string) ([]Gate, error) {
 func GatesFor(ctx context.Context, db dbx.DB, staffID, role, eventID string) ([]Gate, error) {
 	return dbx.All[Gate](ctx, db, `
 		SELECT g.id::text, g.name, '{}'::text[] AS staff FROM gate g
-		WHERE g.event_id::text = $3 AND ($2 = 'organizer'
-			OR EXISTS (SELECT 1 FROM gate_assignment ga WHERE ga.gate_id = g.id AND ga.staff_id::text = $1))
+		WHERE g.event_id = $3 AND ($2 = 'organizer'
+			OR EXISTS (SELECT 1 FROM gate_assignment ga WHERE ga.gate_id = g.id AND ga.staff_id = $1))
 		ORDER BY g.name`, staffID, role, eventID)
 }
 
 // AddGate creates a gate.
 func AddGate(ctx context.Context, db dbx.DB, actor audit.Actor, eventID, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 80 {
+		return "", ErrInvalid
+	}
 	var id string
 	err := dbx.InTx(ctx, db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO gate (event_id, name) VALUES ($1, $2) RETURNING id::text`,
-			eventID, strings.TrimSpace(name)).Scan(&id); err != nil {
+			eventID, name).Scan(&id); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, actor, "gate.add", "gate", id, "", map[string]any{"name": name})
@@ -249,9 +267,12 @@ func AddGate(ctx context.Context, db dbx.DB, actor audit.Actor, eventID, name st
 
 // Assign lets a staff member scan at a gate.
 func Assign(ctx context.Context, db dbx.DB, actor audit.Actor, gateID, staffID string) error {
+	if !dbx.IsUUID(gateID) || !dbx.IsUUID(staffID) {
+		return ErrNotFound
+	}
 	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO gate_assignment (gate_id, staff_id)
-			SELECT g.id, s.id FROM gate g, staff s WHERE g.id::text = $1 AND s.id::text = $2
+			SELECT g.id, s.id FROM gate g, staff s WHERE g.id = $1 AND s.id = $2
 			ON CONFLICT (staff_id, gate_id) DO UPDATE SET gate_id = EXCLUDED.gate_id`, gateID, staffID)
 		if err != nil {
 			return err

@@ -71,6 +71,7 @@ func (e *env) paid(name, email string) (string, string) {
 func TestMask(t *testing.T) {
 	for in, want := range map[string]string{
 		"nusrat@example.com": "n*****@example.com", "a@b.c": "a*@b.c", "+8801711000000": "+880*******000", "12345": "*****",
+		"নুসরাত@example.com": "ন*****@example.com",
 	} {
 		if got := Mask(in); got != want {
 			t.Errorf("Mask(%q) = %q, want %q", in, got, want)
@@ -107,22 +108,32 @@ func TestSummarySearchAndDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for q, want := range map[string]int{ref: 1, strings.ToLower(ref): 1, "NUSRAT@example.com": 1, "+880 1711-000000": 2, "jahan": 1, "zz": 0} {
+	for q, want := range map[string]int{
+		ref: 1, strings.ToLower(ref): 1, "NUSRAT@example.com": 1, "+880 1711-000000": 2,
+		"jahan": 1, "zz": 0, "%%%": 0, "___": 0,
+	} {
 		rows, err := Search(ctx, e.pool, q, true)
 		if err != nil || len(rows) != want {
 			t.Errorf("Search(%q) = %d rows, %v", q, len(rows), err)
 		}
 	}
+	// A newer order whose buyer name contains an earlier order's ref must not hijack GetDetail.
+	e.paid("Buyer "+ref, "other@example.com")
 	masked, _ := Search(ctx, e.pool, ref, false)
-	if masked[0].Email != "n*****@example.com" || masked[0].Phone != "+880*******000" || masked[0].Quantity != 2 {
-		t.Fatalf("masked %+v", masked[0])
+	if masked[0].Email != "n*****@example.com" && masked[1].Email != "n*****@example.com" {
+		t.Fatalf("masked %+v", masked)
 	}
 
 	d, err := GetDetail(ctx, e.pool, strings.ToLower(ref), true)
-	if err != nil || d.ID != orderID || len(d.Tickets) != 2 || d.Tickets[0].Gate == nil || *d.Tickets[0].Gate != "North" ||
+	if err != nil || d.ID != orderID || d.Order.Ref != ref || d.Order.Name != "Nusrat Jahan" ||
+		len(d.Tickets) != 2 || d.Tickets[0].Gate == nil || *d.Tickets[0].Gate != "North" ||
 		d.Tickets[1].Version != 2 || len(d.Attempts) != 1 || d.Attempts[0].Status != "succeeded" || len(d.Refunds) != 0 ||
 		len(d.History) != 1 || d.History[0].Action != "ticket.reissue" || d.History[0].Actor != "Gate Person" {
 		t.Fatalf("detail %+v %v", d, err)
+	}
+	dm, err := GetDetail(ctx, e.pool, ref, false)
+	if err != nil || dm.Order.Email != "n*****@example.com" || dm.Order.Phone != "+880*******000" {
+		t.Fatalf("masked detail %+v %v", dm, err)
 	}
 	if _, err := GetDetail(ctx, e.pool, "NOPE0-NOPE0", true); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
@@ -185,6 +196,15 @@ func TestGates(t *testing.T) {
 		if err := Assign(ctx, e.pool, audit.Staff(e.staff), north, e.staff); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := AddGate(ctx, e.pool, audit.Staff(e.staff), e.eventID, "   "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("blank gate name: %v", err)
+	}
+	if _, err := AddGate(ctx, e.pool, audit.Staff(e.staff), e.eventID, strings.Repeat("a", 81)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("long gate name: %v", err)
+	}
+	if err := Assign(ctx, e.pool, audit.Staff(e.staff), "not-a-uuid", e.staff); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bad gate uuid: %v", err)
 	}
 	if err := Assign(ctx, e.pool, audit.Staff(e.staff), north, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown staff: %v", err)

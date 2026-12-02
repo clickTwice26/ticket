@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"kachim/backend/internal/audit"
 	"kachim/backend/internal/dbx"
@@ -30,6 +30,9 @@ var ErrInvalid = errors.New("catalog: invalid event details")
 // shard in ascending order, the same order holds use, so it is serialized
 // with reservations and payments.
 func SetCapacity(ctx context.Context, db dbx.DB, actor audit.Actor, eventID string, capacity int) error {
+	if !dbx.IsUUID(eventID) {
+		return ErrNotFound
+	}
 	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
 		shards, err := dbx.All[struct {
 			TicketTypeID string `db:"ticket_type_id"`
@@ -37,7 +40,7 @@ func SetCapacity(ctx context.Context, db dbx.DB, actor audit.Actor, eventID stri
 			Committed    int    `db:"committed"`
 		}](ctx, tx, `SELECT s.ticket_type_id::text, s.shard, s.held + s.sold AS committed
 			FROM inventory_shard s JOIN ticket_type t ON t.id = s.ticket_type_id
-			WHERE t.event_id::text = $1 ORDER BY s.ticket_type_id, s.shard FOR UPDATE OF s`, eventID)
+			WHERE t.event_id = $1 ORDER BY s.ticket_type_id, s.shard FOR UPDATE OF s`, eventID)
 		if err != nil {
 			return err
 		}
@@ -66,7 +69,7 @@ func SetCapacity(ctx context.Context, db dbx.DB, actor audit.Actor, eventID stri
 		if _, err := tx.Exec(ctx, `UPDATE ticket_type SET capacity = $2 WHERE id = $1`, shards[0].TicketTypeID, capacity); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE event SET capacity = $2 WHERE id::text = $1`, eventID, capacity); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE event SET capacity = $2 WHERE id = $1`, eventID, capacity); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, actor, "event.capacity", "event", eventID, "", map[string]any{"capacity": capacity})
@@ -93,21 +96,22 @@ type Details struct {
 	FeeMinor     int64      `json:"fee_minor"`
 }
 
-// Update saves edited details as the event's draft content. Buyers see them
-// after the next publish; a new price applies to new quotes only, since
-// orders keep the price they were quoted.
+// Update saves edited event details. Buyer-facing copy updates on the next
+// publish, while pricing, sale windows, and limits apply immediately to new
+// quotes and reservations (existing orders keep their quoted price).
 func Update(ctx context.Context, db dbx.DB, actor audit.Actor, eventID string, d Details) error {
-	if _, err := time.LoadLocation(d.TimeZone); err != nil || strings.TrimSpace(d.Title) == "" {
+	d, ok := normalizeDetails(d)
+	if !ok {
 		return ErrInvalid
 	}
-	if d.Lineup == nil {
-		d.Lineup = []string{}
+	if !dbx.IsUUID(eventID) {
+		return ErrNotFound
 	}
-	err := dbx.InTx(ctx, db, func(tx pgx.Tx) error {
+	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE event SET title = $2, organizer = $3, venue_name = $4, venue_address = $5,
 				description = $6, lineup = $7, starts_at = $8, doors_at = $9, time_zone = $10,
 				sale_opens_at = $11, sale_closes_at = $12, max_per_order = $13, min_age = $14
-			WHERE id::text = $1`, eventID, strings.TrimSpace(d.Title), d.Organizer, d.VenueName, d.VenueAddress,
+			WHERE id = $1`, eventID, d.Title, d.Organizer, d.VenueName, d.VenueAddress,
 			d.Description, d.Lineup, d.StartsAt, d.DoorsAt, d.TimeZone, d.SaleOpensAt, d.SaleClosesAt, d.MaxPerOrder, d.MinAge)
 		if err != nil {
 			return err
@@ -115,15 +119,43 @@ func Update(ctx context.Context, db dbx.DB, actor audit.Actor, eventID string, d
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, `UPDATE ticket_type SET price_minor = $2, fee_minor = $3 WHERE event_id::text = $1`,
+		if _, err := tx.Exec(ctx, `UPDATE ticket_type SET price_minor = $2, fee_minor = $3 WHERE event_id = $1`,
 			eventID, d.PriceMinor, d.FeeMinor); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, actor, "event.update", "event", eventID, "", nil)
 	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23514" { // check_violation
-		return ErrInvalid
+}
+
+func normalizeDetails(d Details) (Details, bool) {
+	d.Title = strings.TrimSpace(d.Title)
+	d.Organizer = strings.TrimSpace(d.Organizer)
+	d.VenueName = strings.TrimSpace(d.VenueName)
+	d.VenueAddress = strings.TrimSpace(d.VenueAddress)
+	d.Description = strings.TrimSpace(d.Description)
+	d.TimeZone = strings.TrimSpace(d.TimeZone)
+	lineup := make([]string, 0, len(d.Lineup))
+	for _, s := range d.Lineup {
+		if s = strings.TrimSpace(s); s != "" {
+			if utf8.RuneCountInString(s) > 120 {
+				return Details{}, false
+			}
+			lineup = append(lineup, s)
+		}
 	}
-	return err
+	d.Lineup = lineup
+	if _, err := time.LoadLocation(d.TimeZone); err != nil || d.TimeZone == "" {
+		return Details{}, false
+	}
+	if d.Title == "" || d.Organizer == "" || d.VenueName == "" ||
+		utf8.RuneCountInString(d.Title) > 200 || utf8.RuneCountInString(d.Organizer) > 200 ||
+		utf8.RuneCountInString(d.VenueName) > 200 || utf8.RuneCountInString(d.VenueAddress) > 300 ||
+		utf8.RuneCountInString(d.Description) > 10000 || len(d.Lineup) > 50 ||
+		d.StartsAt.IsZero() || d.SaleOpensAt.IsZero() || d.SaleClosesAt.IsZero() ||
+		!d.SaleOpensAt.Before(d.SaleClosesAt) || (d.DoorsAt != nil && d.DoorsAt.After(d.StartsAt)) ||
+		d.MaxPerOrder < 1 || d.MaxPerOrder > 20 || d.MinAge < 0 || d.MinAge > 120 ||
+		d.PriceMinor < 0 || d.FeeMinor < 0 {
+		return Details{}, false
+	}
+	return d, true
 }

@@ -50,7 +50,7 @@ func TestEnqueueClaimDone(t *testing.T) {
 	if again, _ := Claim(ctx, pool, 10, time.Minute); len(again) != 0 {
 		t.Fatal("leased job claimed twice")
 	}
-	if err := Done(ctx, pool, jobs[0].ID); err != nil {
+	if err := Done(ctx, pool, jobs[0]); err != nil {
 		t.Fatal(err)
 	}
 	if s, _, _ := status(t, pool, jobs[0].ID); s != "done" {
@@ -58,7 +58,7 @@ func TestEnqueueClaimDone(t *testing.T) {
 	}
 }
 
-func TestExpiredLeaseIsReclaimed(t *testing.T) {
+func TestExpiredLeaseIsReclaimedAndStaleWorkerIsFenced(t *testing.T) {
 	pool := pgtest.Pool(t)
 	oid := orderID(t, pool)
 	_ = Enqueue(ctx, pool, "deliver_email", oid, oid)
@@ -67,6 +67,25 @@ func TestExpiredLeaseIsReclaimed(t *testing.T) {
 	second, _ := Claim(ctx, pool, 10, time.Minute)
 	if len(second) != 1 || second[0].ID != first[0].ID || second[0].Attempts != 2 {
 		t.Fatalf("reclaim %+v", second)
+	}
+	// Stale first worker finishing or retrying must not clobber the active lease.
+	if err := Done(ctx, pool, first[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := Retry(ctx, pool, first[0], errors.New("stale")); err != nil {
+		t.Fatal(err)
+	}
+	if s, attempts, _ := status(t, pool, second[0].ID); s != "running" || attempts != 2 {
+		t.Fatalf("stale worker clobbered lease: %s %d", s, attempts)
+	}
+	// Crash-looped job whose lease expires at MaxAttempts is marked failed, not reclaimed forever.
+	_, _ = pool.Exec(ctx, `UPDATE outbox_job SET attempts = $1, lease_until = now() - interval '1 second' WHERE id = $2`, MaxAttempts, second[0].ID)
+	reclaimed, err := Claim(ctx, pool, 10, time.Minute)
+	if err != nil || len(reclaimed) != 0 {
+		t.Fatalf("crash-looped job reclaimed: %+v %v", reclaimed, err)
+	}
+	if s, attempts, _ := status(t, pool, second[0].ID); s != "failed" || attempts != MaxAttempts {
+		t.Fatalf("crash-looped status: %s %d", s, attempts)
 	}
 }
 
@@ -98,7 +117,7 @@ func TestFaults(t *testing.T) {
 	for _, op := range []func(dbx.DB) error{
 		func(db dbx.DB) error { return Enqueue(ctx, db, "x", oid, "f") },
 		func(db dbx.DB) error { _, err := Claim(ctx, db, 1, time.Minute); return err },
-		func(db dbx.DB) error { return Done(ctx, db, 1) },
+		func(db dbx.DB) error { return Done(ctx, db, Job{ID: 1, Attempts: 1}) },
 		func(db dbx.DB) error { return Retry(ctx, db, Job{ID: 1}, errors.New("x")) },
 	} {
 		pgtest.EachFault(t, pool, op, func(int, error) {})

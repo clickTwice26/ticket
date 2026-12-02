@@ -131,6 +131,13 @@ func TestFilesystemFailuresRollBackThePublish(t *testing.T) {
 			t.Errorf("%s: expected error", name)
 		}
 	}
+	origSync := syncFile
+	syncFile = func(*os.File) error { return errors.New("fsync failed") }
+	t.Cleanup(func() { syncFile = origSync })
+	if _, err := Publish(ctx, pool, sys, "live", t.TempDir()); err == nil {
+		t.Fatal("fsync failure ignored")
+	}
+	syncFile = origSync
 	if e, _ := catalog.GetEvent(ctx, pool, "live"); e.Status != "draft" || e.PublishedRevision != 0 {
 		t.Fatalf("event changed despite failed writes: %+v", e)
 	}

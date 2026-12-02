@@ -7,8 +7,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -38,6 +40,9 @@ var ErrNotReady = errors.New("fulfil: tickets not rendered yet")
 // ErrTooSoon means a resend was requested within ResendCooldown.
 var ErrTooSoon = errors.New("fulfil: tickets were resent recently")
 
+// ErrNotPaid means an order is not paid and has no tickets to send.
+var ErrNotPaid = errors.New("fulfil: order is not paid")
+
 // Fulfiller runs fulfilment jobs.
 type Fulfiller struct {
 	DB     dbx.DB
@@ -63,7 +68,7 @@ func (f *Fulfiller) Run(ctx context.Context, limit int) (int, error) {
 			}
 			continue
 		}
-		if err := outbox.Done(ctx, f.DB, j.ID); err != nil {
+		if err := outbox.Done(ctx, f.DB, j); err != nil {
 			return i, err
 		}
 	}
@@ -110,7 +115,8 @@ type ticketRow struct {
 
 func (f *Fulfiller) tickets(ctx context.Context, orderID string) ([]ticketRow, error) {
 	return dbx.All[ticketRow](ctx, f.DB, `
-		SELECT t.id::text, t.ordinal, count(*) OVER ()::int AS of, t.credential_sealed, t.credential_version,
+		SELECT t.id::text, t.ordinal, (SELECT count(*) FROM ticket x WHERE x.order_id = t.order_id)::int AS of,
+			t.credential_sealed, t.credential_version,
 			EXISTS (SELECT 1 FROM ticket_document d WHERE d.ticket_id = t.id AND d.version = t.credential_version) AS rendered,
 			o.public_ref, e.title, e.organizer, e.venue_name, e.venue_address, e.lineup, e.starts_at,
 			-- the same defaults the gate scanner applies (admissions.ticketColumns)
@@ -128,12 +134,12 @@ func (f *Fulfiller) tickets(ctx context.Context, orderID string) ([]ticketRow, e
 // render renders each ticket without a current PDF, then queues delivery.
 func (f *Fulfiller) render(ctx context.Context, orderID string) error {
 	rows, err := f.tickets(ctx, orderID)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return err
 	}
-	versions := 0
+	h := sha256.New()
 	for _, t := range rows {
-		versions += t.Version
+		fmt.Fprintf(h, "%s:%d;", t.ID, t.Version)
 		if t.Rendered {
 			continue
 		}
@@ -143,7 +149,7 @@ func (f *Fulfiller) render(ctx context.Context, orderID string) error {
 		}
 		pdf, err := tickets.Render(tickets.Doc{
 			Organizer: t.Organizer, EventTitle: t.Title, StartsAt: t.StartsAt, GatesOpen: t.GatesOpen, GatesClose: t.GatesClose,
-			TimeZone: t.TimeZone, VenueName: t.VenueName, VenueCity: t.VenueCity, Lineup: t.Lineup,
+			TimeZone: t.TimeZone, VenueName: t.VenueName, VenueCity: venueCity(t.VenueCity), Lineup: t.Lineup,
 			TicketType: t.TicketType, PriceMinor: t.PriceMinor, Currency: t.Currency,
 			Ordinal: t.Ordinal, Of: t.Of, OrderRef: t.OrderRef,
 			HolderName: t.Holder, HolderAge: t.Age, HolderPhone: t.Phone, HolderEmail: t.Email,
@@ -158,9 +164,9 @@ func (f *Fulfiller) render(ctx context.Context, orderID string) error {
 			return err
 		}
 	}
-	// Keyed by the credential versions: a repeated render sends nothing new,
-	// but a reissued ticket (a higher version) is delivered again.
-	return queueDelivery(ctx, f.DB, orderID, fmt.Sprintf("docs-%d", versions))
+	// Keyed by a digest of every active (ticket_id, version): repeated renders
+	// are no-ops, while any reissue (even alongside a void) gets a new key.
+	return queueDelivery(ctx, f.DB, orderID, "docs-"+hex.EncodeToString(h.Sum(nil))[:16])
 }
 
 func queueDelivery(ctx context.Context, db dbx.DB, orderID, tag string) error {
@@ -210,11 +216,18 @@ func (f *Fulfiller) recordAttempt(ctx context.Context, orderID, channel, provide
 	return sendErr
 }
 
+func originHost(origin string) string {
+	if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	return "tickets.local"
+}
+
 // email sends every ticket PDF, in numbered emails of at most
 // attachmentsPerEmail files. A retry resends the same tickets.
 func (f *Fulfiller) email(ctx context.Context, orderID string) error {
 	rows, err := f.tickets(ctx, orderID)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return err
 	}
 	c, err := f.contact(ctx, orderID, "email")
@@ -243,9 +256,8 @@ func (f *Fulfiller) email(ctx context.Context, orderID string) error {
 		text := fmt.Sprintf("Order %s\n%s\n%s\n\nEach attached PDF is one ticket and admits one person, once. "+
 			"Show the QR code at the entrance, on screen or printed. Keep your tickets private: the first person "+
 			"to present a ticket is admitted.\n", c.Ref, c.Title, when(c.StartsAt, c.TimeZone))
-		domain := strings.TrimPrefix(strings.TrimPrefix(f.PublicOrigin, "https://"), "http://")
 		e := delivery.Email{To: c.Email, Subject: subject, Text: text, Attachments: batch,
-			MessageID: fmt.Sprintf("<%s.%d.%d@%s>", c.Ref, c.Sent+1, p+1, domain)}
+			MessageID: fmt.Sprintf("<%s.%d.%d@%s>", c.Ref, c.Sent+1, p+1, originHost(f.PublicOrigin))}
 		id, sendErr := f.Mailer.Send(ctx, e)
 		if err := f.recordAttempt(ctx, orderID, "email", id, sendErr); err != nil {
 			return err
@@ -257,6 +269,10 @@ func (f *Fulfiller) email(ctx context.Context, orderID string) error {
 // sms creates a private pickup link and texts it. Only the link secret's
 // SHA-256 is stored; the link stays valid until two days after the event.
 func (f *Fulfiller) sms(ctx context.Context, orderID string) error {
+	rows, err := f.tickets(ctx, orderID)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
 	c, err := f.contact(ctx, orderID, "sms")
 	if err != nil {
 		return err
@@ -279,11 +295,15 @@ func (f *Fulfiller) sms(ctx context.Context, orderID string) error {
 // per ResendCooldown. Only paid orders have tickets to resend.
 func Resend(ctx context.Context, db dbx.DB, orderID string) error {
 	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
+		var status string
 		var recent bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox_job WHERE order_id = $1 AND kind = 'deliver_email'
+		if err := tx.QueryRow(ctx, `SELECT status, EXISTS (SELECT 1 FROM outbox_job WHERE order_id = $1 AND kind = 'deliver_email'
 			AND dedupe_key LIKE '%:resend:%' AND created_at > now() - make_interval(secs => $2))
-			FROM ticket_order WHERE id = $1 FOR UPDATE`, orderID, ResendCooldown.Seconds()).Scan(&recent); err != nil {
+			FROM ticket_order WHERE id = $1 FOR UPDATE`, orderID, ResendCooldown.Seconds()).Scan(&status, &recent); err != nil {
 			return err
+		}
+		if status != "paid" {
+			return ErrNotPaid
 		}
 		if recent {
 			return ErrTooSoon
@@ -303,4 +323,16 @@ type Delivery struct {
 func Deliveries(ctx context.Context, db dbx.DB, orderID string) ([]Delivery, error) {
 	return dbx.All[Delivery](ctx, db, `SELECT DISTINCT ON (channel) channel, status, created_at
 		FROM delivery_attempt WHERE order_id = $1 ORDER BY channel, id DESC`, orderID)
+}
+
+// venueCity picks the city segment from a comma-separated venue address so the
+// ticket's large CITY slot does not squeeze a full street address.
+func venueCity(addr string) string {
+	parts := strings.Split(addr, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if s := strings.TrimSpace(parts[i]); s != "" {
+			return s
+		}
+	}
+	return ""
 }

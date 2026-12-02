@@ -7,18 +7,30 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"strings"
 	"time"
 )
 
-// SMTP sends through an SMTP relay. It upgrades to TLS when the server offers
-// STARTTLS and authenticates when a username is set (Go's PlainAuth refuses
-// to send credentials without TLS except to localhost).
+// dialSMTP is a test seam for dialing SMTP relays.
+var dialSMTP = (&net.Dialer{}).DialContext
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// SMTP sends through an SMTP relay. It requires STARTTLS for non-loopback
+// relays and authenticates when a username is set.
 type SMTP struct {
 	Addr     string // host:port
 	Username string
@@ -29,10 +41,17 @@ type SMTP struct {
 
 // Send delivers e and returns its Message-ID.
 func (s SMTP) Send(ctx context.Context, e Email) (string, error) {
-	host, _, _ := net.SplitHostPort(s.Addr)
+	host, _, err := net.SplitHostPort(s.Addr)
+	if err != nil {
+		return "", fmt.Errorf("smtp: addr: %w", err)
+	}
+	fromAddr, err := mail.ParseAddress(s.From)
+	if err != nil {
+		return "", fmt.Errorf("smtp: from: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.Addr)
+	conn, err := dialSMTP(ctx, "tcp", s.Addr)
 	if err != nil {
 		return "", fmt.Errorf("smtp: dial: %w", err)
 	}
@@ -48,13 +67,15 @@ func (s SMTP) Send(ctx context.Context, e Email) (string, error) {
 		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 			return "", fmt.Errorf("smtp: starttls: %w", err)
 		}
+	} else if !isLoopback(host) {
+		return "", fmt.Errorf("smtp: starttls required for %s", host)
 	}
 	if s.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.Username, s.Password, host)); err != nil {
 			return "", fmt.Errorf("smtp: auth: %w", err)
 		}
 	}
-	if err := c.Mail(s.From); err != nil {
+	if err := c.Mail(fromAddr.Address); err != nil {
 		return "", fmt.Errorf("smtp: mail from: %w", err)
 	}
 	if err := c.Rcpt(e.To); err != nil {
@@ -64,8 +85,9 @@ func (s SMTP) Send(ctx context.Context, e Email) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("smtp: data: %w", err)
 	}
-	_, _ = w.Write(BuildMIME(s.From, e))
-	if err := w.Close(); err != nil {
+	_, werr := w.Write(BuildMIME(s.From, e))
+	cerr := w.Close()
+	if err := errors.Join(werr, cerr); err != nil {
 		return "", fmt.Errorf("smtp: message rejected: %w", err)
 	}
 	_ = c.Quit()

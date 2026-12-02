@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +86,10 @@ func TestReserveHoldsPlacesWithServerQuote(t *testing.T) {
 	got, err := Get(ctx, pool, "buyer-1", o.Ref)
 	if err != nil || got.ID != o.ID {
 		t.Fatalf("Get: %+v %v", got, err)
+	}
+	gotLower, err := Get(ctx, pool, "buyer-1", strings.ToLower(o.Ref))
+	if err != nil || gotLower.ID != o.ID {
+		t.Fatalf("Get lowercase: %+v %v", gotLower, err)
 	}
 	if _, err := Get(ctx, pool, "someone-else", o.Ref); !errors.Is(err, ErrOrderNotFound) {
 		t.Fatalf("other buyer Get err = %v", err)
@@ -399,11 +404,21 @@ func TestEveryFailurePointKeepsInventoryConsistent(t *testing.T) {
 	assertInvariants(t, pool)
 }
 
-func TestActiveHoldLookupFailure(t *testing.T) {
+func TestConcurrentExpiredHoldIsClearedAndRetried(t *testing.T) {
 	pool := setup(t, pgtest.Event{})
-	if err := activeHold(ctx, pool, "00000000-0000-0000-0000-000000000000", "nobody"); err == nil {
-		t.Fatal("expected error when the conflicting hold cannot be found")
+	fired := false
+	withSeams(t, 0, func() {
+		if !fired {
+			fired = true
+			winner, _, _ := Reserve(ctx, pool, request("buyer-1", "key-00000002", 1))
+			expire(t, pool, winner.Ref)
+		}
+	})
+	o, created, err := Reserve(ctx, pool, request("buyer-1", "key-00000001", 1))
+	if err != nil || !created || o.Status != "held" || held(t, pool) != 1 {
+		t.Fatalf("after concurrent expired hold: %+v created=%v err=%v held=%d", o, created, err, held(t, pool))
 	}
+	assertInvariants(t, pool)
 }
 
 func TestGetByID(t *testing.T) {

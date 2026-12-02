@@ -30,11 +30,14 @@ const (
 )
 
 var (
-	// ErrBadScan means the scanned text or typed code is malformed (a typo,
-	// or a QR code that is not one of our tickets' staff URLs). Nothing is recorded.
+	// ErrBadScan means the scanned text, typed code, or device/request id is
+	// malformed. Nothing is recorded.
 	ErrBadScan = errors.New("admissions: not a ticket code")
 	// ErrGate means the gate does not exist.
 	ErrGate = errors.New("admissions: unknown gate")
+	// ErrReplayConflict means a request_id was reused for a different gate,
+	// method, or ticket than the original scan.
+	ErrReplayConflict = errors.New("admissions: request id reused for a different scan")
 )
 
 // Scan is one admission request from a gate device.
@@ -63,7 +66,10 @@ type Result struct {
 	DecidedAt  time.Time
 }
 
-var credentialPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+var (
+	credentialPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+	scanIDPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+)
 
 // digest turns the scan into the ticket lookup key, accepting only our own
 // staff scanner URL (gateOrigin + "/scan#" + credential) or a valid fallback code.
@@ -113,6 +119,12 @@ const ticketColumns = `t.id::text, t.status, o.event_id::text, o.public_ref,
 // Admit decides one scan. gateOrigin is the staff scanner origin printed in
 // every QR code.
 func Admit(ctx context.Context, db dbx.DB, gateOrigin string, s Scan) (Result, error) {
+	if !scanIDPattern.MatchString(s.DeviceID) || !scanIDPattern.MatchString(s.RequestID) {
+		return Result{}, ErrBadScan
+	}
+	if !dbx.IsUUID(s.GateID) {
+		return Result{}, ErrGate
+	}
 	column, key, method, err := digest(gateOrigin, s)
 	if err != nil {
 		return Result{}, err
@@ -120,7 +132,7 @@ func Admit(ctx context.Context, db dbx.DB, gateOrigin string, s Scan) (Result, e
 	var res Result
 	err = dbx.InTx(ctx, db, func(tx pgx.Tx) error {
 		var replayed bool
-		res, replayed, err = replay(ctx, tx, s)
+		res, replayed, err = replay(ctx, tx, s, column, key, method)
 		if err != nil || replayed {
 			return err
 		}
@@ -190,19 +202,37 @@ func decide(t ticketRow, gateEvent string) Result {
 	return res
 }
 
-// replay returns the recorded outcome of an earlier identical request.
-func replay(ctx context.Context, tx pgx.Tx, s Scan) (Result, bool, error) {
+// replay returns the recorded outcome of an earlier identical request, or
+// ErrReplayConflict if the same request_id was reused for a different scan.
+func replay(ctx context.Context, tx pgx.Tx, s Scan, column string, key []byte, method string) (Result, bool, error) {
 	prev, err := dbx.One[struct {
+		GateID   string    `db:"gate_id"`
+		Method   string    `db:"method"`
 		Outcome  string    `db:"outcome"`
 		TicketID *string   `db:"ticket_id"`
 		At       time.Time `db:"created_at"`
-	}](ctx, tx, `SELECT outcome, ticket_id::text, created_at FROM scan_attempt WHERE device_id = $1 AND request_id = $2`,
+	}](ctx, tx, `SELECT gate_id::text, method, outcome, ticket_id::text, created_at FROM scan_attempt WHERE device_id = $1 AND request_id = $2`,
 		s.DeviceID, s.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Result{}, false, nil
 	}
 	if err != nil {
 		return Result{}, false, err
+	}
+	if prev.GateID != s.GateID || prev.Method != method {
+		return Result{}, false, ErrReplayConflict
+	}
+	var curID string
+	err = tx.QueryRow(ctx, `SELECT id::text FROM ticket WHERE `+column+` = $1`, key).Scan(&curID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Result{}, false, err
+	}
+	var prevID string
+	if prev.TicketID != nil {
+		prevID = *prev.TicketID
+	}
+	if curID != prevID {
+		return Result{}, false, ErrReplayConflict
 	}
 	res := Result{Outcome: prev.Outcome, Replay: true, DecidedAt: prev.At}
 	if prev.TicketID != nil {

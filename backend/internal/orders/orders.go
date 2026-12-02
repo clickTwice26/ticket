@@ -88,9 +88,9 @@ const orderView = `
 	JOIN event e ON e.id = o.event_id
 	JOIN order_line l ON l.order_id = o.id`
 
-// Get returns the buyer's order by public reference.
+// Get returns the buyer's order by public reference (case-insensitive).
 func Get(ctx context.Context, db dbx.DB, buyerID, ref string) (Order, error) {
-	o, err := dbx.One[Order](ctx, db, orderView+` WHERE o.public_ref = $1 AND o.buyer_id = $2`, ref, buyerID)
+	o, err := dbx.One[Order](ctx, db, orderView+` WHERE o.public_ref = upper($1) AND o.buyer_id = $2`, ref, buyerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrOrderNotFound
 	}
@@ -167,7 +167,10 @@ func Reserve(ctx context.Context, db dbx.DB, req Request) (o Order, created bool
 			o, err := replay(ctx, db, req, sum)
 			return o, false, err
 		case dbx.IsUniqueViolation(err, "ticket_order_one_active_hold"):
-			return Order{}, false, activeHold(ctx, db, e.ID, req.BuyerID)
+			if err := clearOwnStaleHold(ctx, db, e.ID, req.BuyerID); err != nil {
+				return Order{}, false, err
+			}
+			continue
 		case err != nil:
 			return Order{}, false, err
 		}
@@ -219,14 +222,6 @@ func clearOwnStaleHold(ctx context.Context, db dbx.DB, eventID, buyerID string) 
 	}
 	_, err = release(ctx, db, h.ID, "expired", true)
 	return err
-}
-
-func activeHold(ctx context.Context, db dbx.DB, eventID, buyerID string) error {
-	h, err := findHeld(ctx, db, eventID, buyerID)
-	if err != nil {
-		return err
-	}
-	return &ActiveHoldError{Ref: h.Ref}
 }
 
 func reserveTx(ctx context.Context, db dbx.DB, e catalog.Event, tier catalog.Tier, req Request,

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/alexedwards/scs/v2"
 
@@ -19,6 +21,7 @@ import (
 	"kachim/backend/internal/orders"
 	"kachim/backend/internal/payments"
 	"kachim/backend/internal/publish"
+	"kachim/backend/internal/ratelimit"
 	"kachim/backend/internal/session"
 	"kachim/backend/internal/staffauth"
 	"kachim/backend/internal/ticketops"
@@ -38,6 +41,8 @@ type StaffDeps struct {
 	PublishDir string
 	Checks     []Check
 	Logger     *slog.Logger
+	// Limiter enforces Redis-backed rate limits; nil disables rate limiting.
+	Limiter *ratelimit.Limiter
 }
 
 const (
@@ -54,10 +59,10 @@ const (
 // sign-in requires a current staff session with an allowed role.
 func NewStaff(d StaffDeps) http.Handler {
 	s := &staffAPI{d}
-	mux := baseMux(d.Checks)
+	mux := baseMux()
 	get(mux, "/api/v1/session", s.csrf)
-	post(mux, "/api/v1/staff/login", s.protect(s.login))
-	post(mux, "/api/v1/staff/invite/accept", s.protect(s.acceptInvite))
+	post(mux, "/api/v1/staff/login", s.protect(limitByIP(d.Limiter, d.Logger, "staff_login", 10, 5*time.Minute, s.login)))
+	post(mux, "/api/v1/staff/invite/accept", s.protect(limitByIP(d.Limiter, d.Logger, "staff_invite", 10, 15*time.Minute, s.acceptInvite)))
 	post(mux, "/api/v1/staff/logout", s.protect(s.logout))
 	get(mux, "/api/v1/staff/me", s.as("organizer,finance,support,gate", s.me))
 
@@ -83,7 +88,7 @@ func NewStaff(d StaffDeps) http.Handler {
 	post(mux, "/api/v1/ops/staff/invite", s.protect(s.as(organizer, s.invite)))
 	post(mux, "/api/v1/ops/staff/{id}/disable", s.protect(s.as(organizer, s.disable)))
 	get(mux, "/api/v1/ops/audit", s.as(organizer, s.auditLog))
-	return withDefaults(d.Sessions.LoadAndSave(mux))
+	return withProbes(d.Checks, d.Sessions, mux)
 }
 
 type staffAPI struct{ StaffDeps }
@@ -147,10 +152,15 @@ func (s *staffAPI) login(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if decode(w, r, &body) {
-		st, err := s.Auth.SignIn(r.Context(), body.Email, body.Password)
-		s.signIn(w, r, st, err)
+	if !decode(w, r, &body) {
+		return
 	}
+	if email := strings.ToLower(strings.TrimSpace(body.Email)); email != "" &&
+		!checkLimit(w, r, s.Limiter, s.Logger, "staff_login:email:"+email, 5, 15*time.Minute) {
+		return
+	}
+	st, err := s.Auth.SignIn(r.Context(), body.Email, body.Password)
+	s.signIn(w, r, st, err)
 }
 
 func (s *staffAPI) acceptInvite(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +190,7 @@ func (s *staffAPI) signIn(w http.ResponseWriter, r *http.Request, st staffauth.S
 	case err != nil:
 		s.internal(w, r, err)
 	default:
+		session.RotateCSRF(s.Sessions, r)
 		s.Sessions.Put(ctx, keyStaffID, st.ID)
 		s.Sessions.Put(ctx, keyEpoch, st.Epoch)
 		writeJSON(w, http.StatusOK, map[string]any{"staff": staffJSON(st)})
@@ -263,9 +274,13 @@ func (s *staffAPI) admit(w http.ResponseWriter, r *http.Request, st staffauth.St
 		return
 	}
 	ctx := r.Context()
+	if !dbx.IsUUID(body.GateID) {
+		writeError(w, http.StatusForbidden, "gate_not_assigned", "You are not assigned to this gate.")
+		return
+	}
 	var allowed bool
-	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gate g WHERE g.id::text = $1 AND ($3 = 'organizer'
-			OR EXISTS (SELECT 1 FROM gate_assignment ga WHERE ga.gate_id = g.id AND ga.staff_id::text = $2)))`,
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gate g WHERE g.id = $1 AND ($3 = 'organizer'
+			OR EXISTS (SELECT 1 FROM gate_assignment ga WHERE ga.gate_id = g.id AND ga.staff_id = $2)))`,
 		body.GateID, st.ID, st.Role).Scan(&allowed); err != nil {
 		s.internal(w, r, err)
 		return
@@ -278,6 +293,10 @@ func (s *staffAPI) admit(w http.ResponseWriter, r *http.Request, st staffauth.St
 		GateID: body.GateID, StaffID: st.ID, QR: body.QR, Code: body.Code})
 	if errors.Is(err, admissions.ErrBadScan) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_scan", "That is not a ticket code. Check it and try again.")
+		return
+	}
+	if errors.Is(err, admissions.ErrReplayConflict) {
+		writeError(w, http.StatusConflict, "replay_conflict", "This scan request ID was already used for a different scan.")
 		return
 	}
 	if err != nil {
@@ -365,10 +384,12 @@ func (s *staffAPI) opError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "not_valid", "This ticket is already void or blocked by a refund.")
 	case errors.Is(err, ticketops.ErrNoPayment):
 		writeError(w, http.StatusConflict, "no_payment", "There is no captured payment left to refund.")
-	case errors.Is(err, ticketops.ErrNotFound):
+	case errors.Is(err, ticketops.ErrNotFound), errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "No such ticket or order.")
 	case errors.Is(err, fulfil.ErrTooSoon):
 		writeError(w, http.StatusTooManyRequests, "too_soon", "The tickets were sent a few minutes ago.")
+	case errors.Is(err, fulfil.ErrNotPaid):
+		writeError(w, http.StatusConflict, "not_paid", "Only paid orders have tickets to send.")
 	default:
 		s.internal(w, r, err)
 	}
@@ -548,6 +569,10 @@ func (s *staffAPI) addGate(w http.ResponseWriter, r *http.Request, st staffauth.
 		return
 	}
 	id, err := ops.AddGate(r.Context(), s.DB, audit.Staff(st.ID), e.ID, body.Name)
+	if errors.Is(err, ops.ErrInvalid) {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", "Give the gate a name.")
+		return
+	}
 	if dbx.IsUniqueViolation(err, "gate_event_id_name_key") {
 		writeError(w, http.StatusConflict, "exists", "A gate with that name exists.")
 		return
@@ -615,11 +640,12 @@ func (s *staffAPI) disable(w http.ResponseWriter, r *http.Request, st staffauth.
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Reason == "" {
+	reason := strings.TrimSpace(body.Reason)
+	if reason == "" {
 		s.opError(w, r, ticketops.ErrReason)
 		return
 	}
-	err := s.Auth.Disable(r.Context(), audit.Staff(st.ID), r.PathValue("id"), body.Reason)
+	err := s.Auth.Disable(r.Context(), audit.Staff(st.ID), r.PathValue("id"), reason)
 	if errors.Is(err, staffauth.ErrInput) {
 		writeError(w, http.StatusNotFound, "not_found", "No such staff member.")
 		return

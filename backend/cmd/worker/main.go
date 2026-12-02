@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"kachim/backend/internal/cmdutil"
@@ -60,20 +61,41 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		SMS: delivery.NewSMS(cfg.Delivery, pool), PublicOrigin: cfg.PublicOrigin, GateOrigin: cfg.Delivery.GateOrigin}
 	logger.Info("worker started", "expiry_interval", cfg.ExpiryInterval.String(), "payment_provider", pay.Gateway.Provider())
 
-	tick := time.NewTicker(cfg.ExpiryInterval)
+	// Run each periodic job in its own loop so a slow gateway or SMTP call
+	// cannot delay hold expiry or other jobs.
+	jobs := []struct {
+		msg string
+		fn  func() (int, error)
+	}{
+		{"released expired holds", func() (int, error) { return orders.ExpireDue(ctx, pool, expiryBatch) }},
+		{"reconciled payments", func() (int, error) { return pay.Reconcile(ctx, reconcileIdle, reconcileBatch) }},
+		{"processed refunds", func() (int, error) { return pay.ProcessRefunds(ctx, refundBatch) }},
+		{"ran fulfilment jobs", func() (int, error) { return ful.Run(ctx, fulfilBatch) }},
+	}
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(msg string, fn func() (int, error)) {
+			defer wg.Done()
+			runLoop(ctx, logger, cfg.ExpiryInterval, msg, fn)
+		}(j.msg, j.fn)
+	}
+	wg.Wait()
+	logger.Info("worker stopped")
+	return nil
+}
+
+func runLoop(ctx context.Context, logger *slog.Logger, interval time.Duration, msg string, job func() (int, error)) {
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("worker stopped")
-			return nil
+			return
 		case <-tick.C:
 			// Each job keeps running on errors: the next tick retries, and the
 			// alerts on the oldest open hold, payment or refund page if it persists.
-			step(ctx, logger, "released expired holds", func() (int, error) { return orders.ExpireDue(ctx, pool, expiryBatch) })
-			step(ctx, logger, "reconciled payments", func() (int, error) { return pay.Reconcile(ctx, reconcileIdle, reconcileBatch) })
-			step(ctx, logger, "processed refunds", func() (int, error) { return pay.ProcessRefunds(ctx, refundBatch) })
-			step(ctx, logger, "ran fulfilment jobs", func() (int, error) { return ful.Run(ctx, fulfilBatch) })
+			step(ctx, logger, msg, job)
 		}
 	}
 }

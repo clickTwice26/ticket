@@ -126,7 +126,7 @@ func email() Email {
 
 func TestSMTPDeliversAMultipartMessage(t *testing.T) {
 	srv := newSMTP(t, "", false)
-	m := SMTP{Addr: srv.ln.Addr().String(), Username: "relay", Password: "secret", From: "tickets@example.org", Timeout: 5 * time.Second}
+	m := SMTP{Addr: srv.ln.Addr().String(), Username: "relay", Password: "secret", From: "Kachim Comms Tickets <tickets@example.org>", Timeout: 5 * time.Second}
 	id, err := m.Send(ctx, email())
 	if err != nil || id != "<AB12C-DE34F.1@tickets.example.org>" {
 		t.Fatalf("send %q %v", id, err)
@@ -184,8 +184,27 @@ func TestSMTPFailures(t *testing.T) {
 	closed, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := closed.Addr().String()
 	closed.Close()
-	if _, err := (SMTP{Addr: addr, Timeout: time.Second}).Send(ctx, email()); err == nil || !strings.Contains(err.Error(), "dial") {
+	if _, err := (SMTP{Addr: addr, From: "tickets@example.org", Timeout: time.Second}).Send(ctx, email()); err == nil || !strings.Contains(err.Error(), "dial") {
 		t.Fatalf("dial: %v", err)
+	}
+	if _, err := (SMTP{Addr: "no-port", From: "tickets@example.org", Timeout: time.Second}).Send(ctx, email()); err == nil || !strings.Contains(err.Error(), "addr") {
+		t.Fatalf("bad addr: %v", err)
+	}
+	if _, err := (SMTP{Addr: addr, From: "not an address", Timeout: time.Second}).Send(ctx, email()); err == nil || !strings.Contains(err.Error(), "from") {
+		t.Fatalf("bad from: %v", err)
+	}
+	// Non-loopback relays without STARTTLS are refused instead of downgrading to cleartext.
+	srv := newSMTP(t, "", false)
+	origDial := dialSMTP
+	dialSMTP = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return origDial(ctx, network, srv.ln.Addr().String())
+	}
+	defer func() { dialSMTP = origDial }()
+	if _, err := (SMTP{Addr: "relay.example.org:587", From: "tickets@example.org", Timeout: 5 * time.Second}).Send(ctx, email()); err == nil || !strings.Contains(err.Error(), "starttls required") {
+		t.Fatalf("non-loopback cleartext: %v", err)
+	}
+	if !isLoopback("localhost") || !isLoopback("127.0.0.1") || isLoopback("relay.example.org") {
+		t.Fatal("isLoopback")
 	}
 }
 

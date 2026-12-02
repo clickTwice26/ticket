@@ -25,6 +25,7 @@ export function ReasonAction({ label, action, onDone, needsReason = true, destru
     try {
       await action(reason);
       setMessage(`${label}: done.`);
+      setReason('');
       setOpen(false);
       onDone();
     } catch (err) {
@@ -40,6 +41,7 @@ export function ReasonAction({ label, action, onDone, needsReason = true, destru
       run();
       return;
     }
+    setReason('');
     setError(null);
     setOpen(true);
   }

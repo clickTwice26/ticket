@@ -15,7 +15,7 @@ import Typography from '@mui/material/Typography';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { api, resetSessionCache } from '../lib/api';
+import { api, onSignedOut, resetSessionCache } from '../lib/api';
 import {
   AccountBalance as AccountBalanceIcon,
   ConfirmationNumber as ConfirmationNumberIcon,
@@ -83,7 +83,7 @@ export function StaffShell({ roles, children }) {
   const [slot, setSlot] = useState(null);
 
   const load = useCallback(() => {
-    api
+    return api
       .me()
       .then((m) => {
         setMe(m);
@@ -91,7 +91,17 @@ export function StaffShell({ roles, children }) {
       })
       .catch((err) => setState(err.code === 'signed_out' ? 'signed_out' : 'error'));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(
+    () =>
+      onSignedOut(() => {
+        setMe(null);
+        setState('signed_out');
+      }),
+    [],
+  );
 
   async function signOut() {
     await api.logout().catch(() => {});

@@ -151,10 +151,12 @@ function OrderDetail({ orderRef, role }) {
         <Typography color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
           {o.purchaser_name} · {o.email} · {o.phone} · {money(o.total_minor, o.currency)} · {when(o.created_at)}
         </Typography>
-        <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap', mt: 2 }}>
-          {canSupport && <ReasonAction label="Resend tickets" needsReason={false} action={() => api.resend(o.public_ref)} onDone={reload} />}
-          {canRefund && <ReasonAction label="Refund order" destructive action={(r) => api.refund(o.public_ref, r)} onDone={reload} />}
-        </Stack>
+        {o.status === 'paid' && (
+          <Stack direction="row" sx={{ gap: 1.5, flexWrap: 'wrap', mt: 2 }}>
+            {canSupport && <ReasonAction label="Resend tickets" needsReason={false} action={() => api.resend(o.public_ref)} onDone={reload} />}
+            {canRefund && <ReasonAction label="Refund order" destructive action={(r) => api.refund(o.public_ref, r)} onDone={reload} />}
+          </Stack>
+        )}
 
         <Section title="Tickets">
           <TableContainer component={Paper} variant="outlined">
@@ -190,25 +192,25 @@ function OrderDetail({ orderRef, role }) {
 
         <Section title="Payments">
           <List dense disablePadding>
-            {data.attempts.map((a) => (
-              <ListItem key={a.created_at} disableGutters>
+            {data.attempts.map((a, i) => (
+              <ListItem key={`${a.created_at}-${i}`} disableGutters>
                 {a.offline_method ? (
                   <ListItemText
-                    primary={`Offline, ${PAID_BY[a.offline_method]} · ${a.status} · ${money(a.amount_minor)}`}
+                    primary={`Offline, ${PAID_BY[a.offline_method]} · ${a.status} · ${money(a.amount_minor, o.currency)}`}
                     secondary={`Received by ${a.received_by} · ${a.offline_reference ?? 'no reference'} · receipt ${a.provider_trx_id} · ${when(a.created_at)}`}
                   />
                 ) : (
                   <ListItemText
-                    primary={`${a.provider} · ${a.status} · ${money(a.amount_minor)}`}
+                    primary={`${a.provider} · ${a.status} · ${money(a.amount_minor, o.currency)}`}
                     secondary={`${a.provider_trx_id ?? 'no transaction'} · ${when(a.created_at)}`}
                   />
                 )}
               </ListItem>
             ))}
-            {data.refunds.map((r) => (
-              <ListItem key={`${r.reason}-${r.status}`} disableGutters>
+            {data.refunds.map((r, i) => (
+              <ListItem key={`${r.reason}-${r.status}-${i}`} disableGutters>
                 <ListItemText
-                  primary={`Refund (${r.reason}) · ${r.status} · ${money(r.amount_minor)}`}
+                  primary={`Refund (${r.reason}) · ${r.status} · ${money(r.amount_minor, o.currency)}`}
                   secondary={r.last_error}
                 />
               </ListItem>
@@ -221,8 +223,8 @@ function OrderDetail({ orderRef, role }) {
             <Typography color="text.secondary">None.</Typography>
           ) : (
             <List dense disablePadding>
-              {data.history.map((h) => (
-                <ListItem key={`${h.at}-${h.action}-${h.object_id}`} disableGutters>
+              {data.history.map((h, i) => (
+                <ListItem key={`${h.at}-${h.action}-${h.object_id}-${i}`} disableGutters>
                   <ListItemText
                     primary={`${h.actor} · ${h.action}${h.reason && ` · “${h.reason}”`}`}
                     secondary={when(h.at)}

@@ -68,7 +68,10 @@ describe('OfflineSale', () => {
     render(<OfflineSale me={me('finance')} />);
     await user.clear(screen.getByLabelText(/Tickets/));
     expect(screen.getByText(/Collect .*0.00/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Tickets/), '-2');
+    expect(screen.getByText(/Collect .*0.00/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Record sale and send tickets' }));
+    expect(api.sellOffline.mock.calls[0][1]).toMatchObject({ age: -1 });
     expect(await screen.findByText('Check the highlighted details.')).toBeInTheDocument();
     for (const text of ['Enter the purchaser’s name.', 'Choose cash, bank or bKash.', 'Too many.', 'Use at most 64 characters.']) {
       expect(screen.getByText(text)).toBeInTheDocument();

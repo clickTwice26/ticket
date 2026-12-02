@@ -5,7 +5,7 @@ export function apiMock(actual) {
   const names = ['me', 'login', 'acceptInvite', 'logout', 'myGates', 'admit', 'summary',
     'searchOrders', 'order', 'sellOffline', 'resend', 'refund', 'reissue', 'voidTicket', 'finance', 'event', 'updateEvent', 'setCapacity',
     'publish', 'gates', 'addGate', 'assign', 'staff', 'invite', 'disable', 'audit'];
-  return { ...actual, resetSessionCache: vi.fn(), api: Object.fromEntries(names.map((n) => [n, vi.fn()])) };
+  return { ...actual, resetSessionCache: vi.fn(), onSignedOut: vi.fn(() => () => {}), api: Object.fromEntries(names.map((n) => [n, vi.fn()])) };
 }
 
 export function me(role, extra = {}) {

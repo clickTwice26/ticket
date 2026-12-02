@@ -47,9 +47,10 @@ export function SignIn({ onSignedIn }) {
     try {
       await api.login(email, password);
       resetSessionCache();
-      onSignedIn();
+      await onSignedIn();
     } catch (err) {
       setError(err.message);
+    } finally {
       setBusy(false);
     }
   }

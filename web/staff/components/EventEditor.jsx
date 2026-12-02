@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import { useCallback, useState } from 'react';
 import { api } from '../lib/api';
 import { when } from '../lib/format';
+import { ConfirmDialog } from './ConfirmDialog';
 import { PageContainer } from './PageContainer';
 import { PageHeader } from './PageHeader';
 import { EmptyState, LoadingState } from './States';
@@ -23,6 +24,7 @@ const FIELDS = [
   ['venue_address', 'Venue address', 'text'],
   ['description', 'Description', 'text'],
   ['starts_at', 'Starts (UTC, ISO 8601)', 'text'],
+  ['doors_at', 'Doors open (UTC, optional)', 'text'],
   ['time_zone', 'Time zone', 'text'],
   ['sale_opens_at', 'Sale opens (UTC)', 'text'],
   ['sale_closes_at', 'Sale closes (UTC)', 'text'],
@@ -37,7 +39,7 @@ function toForm(data) {
   const tier = data.tiers[0];
   return {
     title: e.title, organizer: e.organizer, venue_name: e.venue_name, venue_address: e.venue_address,
-    description: e.description, lineup: e.lineup.join(', '), starts_at: e.starts_at, doors_at: e.doors_at,
+    description: e.description, lineup: e.lineup.join(', '), starts_at: e.starts_at, doors_at: e.doors_at ?? '',
     time_zone: e.time_zone, sale_opens_at: e.sale_opens_at, sale_closes_at: e.sale_closes_at,
     max_per_order: e.max_per_order, min_age: e.min_age, price_minor: tier.price_minor, fee_minor: tier.fee_minor,
   };
@@ -47,7 +49,7 @@ export function EventEditor({ me }) {
   const slug = me.events[0]?.slug;
   const load = useCallback(() => (slug ? api.event(slug) : Promise.resolve(null)), [slug]);
   const { data, error, reload } = useLoad(load);
-  if (data) return <Editor key={data.event.published_revision} slug={slug} data={data} reload={reload} />;
+  if (data) return <Editor slug={slug} data={data} reload={reload} />;
   let body = <LoadingState />;
   if (!slug) body = <EmptyState title="There is no event yet." />;
   else if (error) body = <Alert severity="error">{error}</Alert>;
@@ -62,24 +64,36 @@ export function EventEditor({ me }) {
 function Editor({ slug, data, reload }) {
   const [form, setForm] = useState(() => toForm(data));
   const [capacity, setCapacity] = useState(String(data.event.capacity));
-  const [message, setMessage] = useState(null);
-  const run = (work, done) => async (e) => {
-    e.preventDefault();
+  const [notice, setNotice] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
+
+  const runAction = async (work, done) => {
+    setBusy(true);
     try {
       await work();
-      setMessage(done);
+      setNotice({ severity: 'success', text: done });
       reload();
     } catch (err) {
-      setMessage(err.message);
+      setNotice({ severity: 'error', text: err.message });
+    } finally {
+      setBusy(false);
     }
+  };
+  const run = (work, done) => (e) => {
+    e.preventDefault();
+    return runAction(work, done);
   };
   const save = run(async () => {
     const lineup = form.lineup.split(',').map((s) => s.trim()).filter(Boolean);
     const numbers = Object.fromEntries(['max_per_order', 'min_age', 'price_minor', 'fee_minor'].map((k) => [k, Number(form[k])]));
-    await api.updateEvent(slug, { ...form, ...numbers, lineup });
-  }, 'Saved. Publish to show the changes to buyers.');
+    await api.updateEvent(slug, { ...form, ...numbers, doors_at: form.doors_at || null, lineup });
+  }, 'Saved. Pricing, limits, and sale windows apply immediately; publish to update the buyer page.');
   const resize = run(() => api.setCapacity(slug, Number(capacity)), 'Capacity updated.');
-  const publish = run(() => api.publish(slug), 'Published.');
+  const publish = async () => {
+    await runAction(() => api.publish(slug), 'Published.');
+    setConfirmPublish(false);
+  };
   const e = data.event;
 
   return (
@@ -87,9 +101,27 @@ function Editor({ slug, data, reload }) {
       <PageHeader
         title="Event"
         subtitle={e.status === 'published' ? `Published revision ${e.published_revision}, ${when(e.published_at)}` : 'Not published'}
-        actions={<Button variant="contained" onClick={publish}>Publish to the buyer site</Button>}
+        actions={
+          <Button variant="contained" disabled={busy} onClick={() => setConfirmPublish(true)}>
+            Publish to the buyer site
+          </Button>
+        }
       />
-      {message && <Alert severity="info" role="status" sx={{ mb: 3 }}>{message}</Alert>}
+      {notice && (
+        <Alert severity={notice.severity} role={notice.severity === 'error' ? 'alert' : 'status'} sx={{ mb: 3 }}>
+          {notice.text}
+        </Alert>
+      )}
+      <ConfirmDialog
+        open={confirmPublish}
+        title="Publish to the buyer site"
+        confirmLabel="Publish"
+        busy={busy}
+        onClose={() => setConfirmPublish(false)}
+        onConfirm={publish}
+      >
+        <Typography>This writes the current event details to the live buyer site.</Typography>
+      </ConfirmDialog>
       <Stack direction={{ xs: 'column', lg: 'row' }} sx={{ gap: 3, alignItems: 'flex-start' }}>
         <Card variant="outlined" sx={{ flex: 1, width: '100%' }}>
           <CardContent>
@@ -109,7 +141,7 @@ function Editor({ slug, data, reload }) {
                 sx={{ gridColumn: '1 / -1' }}
               />
               <Box sx={{ gridColumn: '1 / -1' }}>
-                <Button type="submit" variant="contained">Save details</Button>
+                <Button type="submit" variant="contained" disabled={busy}>Save details</Button>
               </Box>
             </Box>
           </CardContent>
@@ -125,7 +157,7 @@ function Editor({ slug, data, reload }) {
                 onChange={(ev) => setCapacity(ev.target.value)}
                 slotProps={{ htmlInput: { min: 0 } }}
               />
-              <Button type="submit" variant="outlined">Change capacity</Button>
+              <Button type="submit" variant="outlined" disabled={busy}>Change capacity</Button>
             </Stack>
           </CardContent>
         </Card>

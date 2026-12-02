@@ -15,7 +15,7 @@ let memory = DEFAULT_THEME; // used when storage is blocked (private mode)
 function read() {
   try {
     const name = window.localStorage.getItem(KEY);
-    return name in THEMES ? name : DEFAULT_THEME;
+    return name && Object.hasOwn(THEMES, name) ? name : DEFAULT_THEME;
   } catch {
     return memory;
   }

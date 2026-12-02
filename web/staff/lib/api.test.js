@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, csrfToken, request, resetSessionCache, write } from './api';
+import { ApiError, api, csrfToken, onSignedOut, request, resetSessionCache, write } from './api';
 
 function reply(status, body) {
   return Promise.resolve({
@@ -82,5 +82,25 @@ describe('staff api', () => {
     resetSessionCache();
     await csrfToken();
     expect(fetchMock.mock.calls.filter((c) => c[0] === '/api/v1/session')).toHaveLength(2);
+  });
+
+  it('refreshes stale CSRF tokens on bad_csrf and notifies listeners on signed_out', async () => {
+    fetchMock
+      .mockImplementationOnce(() => reply(200, { csrf_token: 'old' }))
+      .mockImplementationOnce(() => reply(403, { error: { code: 'bad_csrf', message: 'Expired' } }))
+      .mockImplementationOnce(() => reply(200, { csrf_token: 'new' }))
+      .mockImplementationOnce(() => reply(200, { ok: true }));
+    expect(await write('/y', { a: 1 })).toEqual({ ok: true });
+    expect(fetchMock.mock.calls[3][1].headers['X-CSRF-Token']).toBe('new');
+
+    fetchMock.mockImplementationOnce(() => reply(409, { error: { code: 'conflict', message: 'Nope' } }));
+    await expect(write('/y', { a: 1 })).rejects.toMatchObject({ code: 'conflict' });
+
+    const listener = vi.fn();
+    const unsub = onSignedOut(listener);
+    fetchMock.mockImplementationOnce(() => reply(401, { error: { code: 'signed_out', message: 'Please sign in.' } }));
+    await expect(request('/api/v1/ops/audit')).rejects.toMatchObject({ status: 401, code: 'signed_out' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsub();
   });
 });

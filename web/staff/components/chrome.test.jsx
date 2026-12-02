@@ -6,6 +6,7 @@ import { ApiError, api } from '../lib/api';
 import { me } from '../test/apiMock';
 import { render } from '../test/render';
 import { PageHeader } from './PageHeader';
+import { initials } from './ProfileMenu';
 import { ReasonAction } from './ReasonAction';
 import { StaffShell } from './StaffShell';
 import { StatusChip } from './StatusChip';
@@ -61,5 +62,14 @@ describe('StatusChip', () => {
     render(<><StatusChip status="already_used" /><StatusChip status="paid" /></>);
     expect(screen.getByText('already used').closest('.MuiChip-root')).toHaveClass('MuiChip-colorDefault');
     expect(screen.getByText('paid').closest('.MuiChip-root')).toHaveClass('MuiChip-colorSuccess');
+  });
+});
+
+describe('initials', () => {
+  it('handles full, single, empty, and missing names', () => {
+    expect(initials('Staff One')).toBe('SO');
+    expect(initials('Rahim')).toBe('R');
+    expect(initials('   ')).toBe('?');
+    expect(initials(null)).toBe('?');
   });
 });

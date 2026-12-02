@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { screen } from '@testing-library/react';
 import { render } from '../test/render';
 import userEvent from '@testing-library/user-event';
@@ -8,7 +9,7 @@ import { me } from '../test/apiMock';
 import { Scanner } from './Scanner';
 
 vi.mock('../lib/api', async (importOriginal) => (await import('../test/apiMock')).apiMock(await importOriginal()));
-vi.mock('../lib/sound', () => ({ beep: vi.fn() }));
+vi.mock('../lib/sound', () => ({ beep: vi.fn(), unlockAudio: vi.fn() }));
 vi.mock('../lib/device', () => ({ deviceId: () => 'dev-test-device' }));
 
 // A camera stand-in: shows whether it is on and lets the test "read" a code.
@@ -17,6 +18,15 @@ function FakeCamera({ active, onCode }) {
     <div>
       <p>camera {active ? 'on' : 'off'}</p>
       <button type="button" onClick={() => onCode('https://gate.test/scan#cred')}>read QR</button>
+      <button
+        type="button"
+        onClick={() => {
+          onCode('https://gate.test/scan#cred');
+          onCode('https://gate.test/scan#cred');
+        }}
+      >
+        read QR twice
+      </button>
     </div>
   );
 }
@@ -63,18 +73,20 @@ describe('Scanner', () => {
     const user = userEvent.setup();
     api.admit
       .mockResolvedValueOnce({ outcome: 'already_used', message: 'Already used', replay: false, ticket: 'GA · 1 of 1',
-        first_gate: 'North', first_at: '2027-02-14T12:31:05Z' })
+        holder_name: 'Ayesha Rahman', holder_age: 23, first_gate: 'North', first_at: '2027-02-14T12:31:05Z' })
       .mockResolvedValueOnce({ outcome: 'admitted', message: 'Admit', replay: true, ticket: '', decided_at: '2027-02-14T12:31:05Z',
         first_gate: 'North', first_at: '2027-02-14T12:31:05Z' });
     renderScanner();
     await user.click(await screen.findByRole('button', { name: 'Admit next' }));
     await user.click(screen.getByRole('button', { name: 'read QR' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/Already used.*First admitted at North, \d\d:\d\d:\d\d.*supervisor/);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/Check photo ID/);
     expect(beep).toHaveBeenCalledWith(false);
     await user.click(screen.getByRole('button', { name: 'Next person' }));
     await user.click(screen.getByRole('button', { name: 'Admit next' }));
     await user.click(screen.getByRole('button', { name: 'read QR' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/Previous scan confirmed.*Admit at \d\d:\d\d/);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/supervisor/);
   });
 
   it('never shows green without the server: an unanswered scan is retried as the same request', async () => {
@@ -133,9 +145,13 @@ describe('Scanner', () => {
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 
-  it('reads a ticket link from the address bar by default', async () => {
+  it('reads a ticket link from the address bar by default, even under StrictMode', async () => {
     window.history.pushState({}, '', '/scan/#fromlink');
-    render(<Scanner me={me('gate')} CameraView={FakeCamera} />);
+    render(
+      <StrictMode>
+        <Scanner me={me('gate')} CameraView={FakeCamera} />
+      </StrictMode>,
+    );
     expect(await screen.findByRole('button', { name: 'Admit this ticket' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
     // Without a fragment nothing is offered.
@@ -143,6 +159,16 @@ describe('Scanner', () => {
     render(<Scanner me={me('gate')} CameraView={FakeCamera} />);
     await screen.findAllByText('camera off');
     expect(screen.getAllByRole('button', { name: 'Admit this ticket' })).toHaveLength(1);
+  });
+
+  it('ignores duplicate QR frames fired before the next render', async () => {
+    const user = userEvent.setup();
+    api.admit.mockResolvedValue({ outcome: 'admitted', message: 'Admit', replay: false, ticket: 'GA' });
+    renderScanner();
+    await user.click(await screen.findByRole('button', { name: 'Admit next' }));
+    await user.click(screen.getByRole('button', { name: 'read QR twice' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Admit');
+    expect(api.admit).toHaveBeenCalledTimes(1);
   });
 
   it('makes a fresh request ID per scan by default', async () => {
@@ -158,11 +184,32 @@ describe('Scanner', () => {
   it.each([
     ['no event', { ...me('gate'), events: [] }, null, 'There is no event to scan for.'],
     ['no gates', me('gate'), { gates: [] }, 'You are not assigned to a gate.'],
-    ['gates unavailable', me('gate'), new ApiError(0, 'network', 'x'), 'You are not assigned to a gate.'],
   ])('explains %s', async (_name, who, gatesReply, text) => {
-    if (gatesReply instanceof Error) api.myGates.mockRejectedValue(gatesReply);
-    else if (gatesReply) api.myGates.mockResolvedValue(gatesReply);
+    if (gatesReply) api.myGates.mockResolvedValue(gatesReply);
     render(<Scanner me={who} readHash={() => null} CameraView={FakeCamera} />);
     expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+  });
+
+  it('shows an error alert with retry when loading gates fails, and ignores unmounted responses', async () => {
+    const user = userEvent.setup();
+    api.myGates
+      .mockRejectedValueOnce(new ApiError(0, 'network', 'No connection to the server.'))
+      .mockResolvedValueOnce({ gates: [{ id: 'g1', name: 'North' }] });
+    render(<Scanner me={me('gate')} readHash={() => null} CameraView={FakeCamera} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No connection to the server.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Admit next' })).toBeInTheDocument();
+
+    let res;
+    let rej;
+    api.myGates.mockReturnValueOnce(new Promise((r) => { res = r; }));
+    const a = render(<Scanner me={me('gate')} readHash={() => null} CameraView={FakeCamera} />);
+    a.unmount();
+    res({ gates: [{ id: 'g1', name: 'North' }] });
+
+    api.myGates.mockReturnValueOnce(new Promise((_, r) => { rej = r; }));
+    const b = render(<Scanner me={me('gate')} readHash={() => null} CameraView={FakeCamera} />);
+    b.unmount();
+    rej(new ApiError(500, 'internal', 'boom'));
   });
 });

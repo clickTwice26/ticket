@@ -44,7 +44,7 @@ function Heading({ children }) {
 
 export function People({ me }) {
   const slug = me.events[0]?.slug;
-  const loadGates = useCallback(() => api.gates(slug), [slug]);
+  const loadGates = useCallback(() => (slug ? api.gates(slug) : Promise.resolve({ gates: [] })), [slug]);
   const loadStaff = useCallback(() => api.staff(), []);
   const gates = useLoad(loadGates);
   const staff = useLoad(loadStaff);
@@ -75,34 +75,40 @@ export function People({ me }) {
         <>
           {message && <Alert severity="error" sx={{ mb: 2 }}>{message}</Alert>}
           <Heading>Gates</Heading>
-          {gates.data.gates.length === 0 && <EmptyState title="No gates yet." />}
-          <Paper variant="outlined" sx={{ display: gates.data.gates.length === 0 ? 'none' : 'block' }}>
-            <List disablePadding>
-              {gates.data.gates.map((g, i) => (
-                <ListItem key={g.id} divider={i < gates.data.gates.length - 1} sx={{ flexWrap: 'wrap', gap: 1.5 }}>
-                  <Box sx={{ flex: '1 1 12rem', minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 600 }}>{g.name}</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {g.staff.length ? g.staff.join(', ') : 'nobody assigned'}
-                    </Typography>
-                  </Box>
-                  <AssignForm
-                    people={staff.data.staff.filter((s) => s.role === 'gate' && s.status === 'active')}
-                    onAssign={(id) => api.assign(g.id, id).then(gates.reload, (err) => setMessage(err.message))}
-                  />
-                </ListItem>
-              ))}
-            </List>
-          </Paper>
-          <Stack
-            component="form"
-            direction="row"
-            onSubmit={run(() => api.addGate(slug, gateName), () => { setGateName(''); gates.reload(); })}
-            sx={{ gap: 1.5, mt: 2, maxWidth: 480, alignItems: 'center' }}
-          >
-            <TextField label="New gate" value={gateName} onChange={(e) => setGateName(e.target.value)} required size="small" fullWidth />
-            <Button type="submit" variant="outlined" sx={{ flexShrink: 0 }}>Add gate</Button>
-          </Stack>
+          {!slug ? (
+            <EmptyState title="There is no event yet." />
+          ) : (
+            <>
+              {gates.data.gates.length === 0 && <EmptyState title="No gates yet." />}
+              <Paper variant="outlined" sx={{ display: gates.data.gates.length === 0 ? 'none' : 'block' }}>
+                <List disablePadding>
+                  {gates.data.gates.map((g, i) => (
+                    <ListItem key={g.id} divider={i < gates.data.gates.length - 1} sx={{ flexWrap: 'wrap', gap: 1.5 }}>
+                      <Box sx={{ flex: '1 1 12rem', minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600 }}>{g.name}</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {g.staff.length ? g.staff.join(', ') : 'nobody assigned'}
+                        </Typography>
+                      </Box>
+                      <AssignForm
+                        people={staff.data.staff.filter((s) => s.role === 'gate' && s.status === 'active')}
+                        onAssign={(id) => api.assign(g.id, id).then(gates.reload, (err) => setMessage(err.message))}
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+              </Paper>
+              <Stack
+                component="form"
+                direction="row"
+                onSubmit={run(() => api.addGate(slug, gateName), () => { setGateName(''); gates.reload(); })}
+                sx={{ gap: 1.5, mt: 2, maxWidth: 480, alignItems: 'center' }}
+              >
+                <TextField label="New gate" value={gateName} onChange={(e) => setGateName(e.target.value)} required size="small" fullWidth />
+                <Button type="submit" variant="outlined" sx={{ flexShrink: 0 }}>Add gate</Button>
+              </Stack>
+            </>
+          )}
 
           <Heading>Staff</Heading>
           <StaffList people={staff.data.staff} me={me} onChanged={staff.reload} />
@@ -112,7 +118,11 @@ export function People({ me }) {
               <Stack
                 component="form"
                 spacing={2}
-                onSubmit={run(() => api.invite(invite.email, invite.name, invite.role), (res) => { setInviteURL(res.invite_url); staff.reload(); })}
+                onSubmit={run(() => api.invite(invite.email, invite.name, invite.role), (res) => {
+                  setInviteURL(res.invite_url);
+                  setInvite({ email: '', name: '', role: 'gate' });
+                  staff.reload();
+                })}
               >
                 <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>Invite someone</Typography>
                 <TextField label="Name" value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} required />
@@ -193,21 +203,32 @@ function StaffList({ people, me, onChanged }) {
 
 function AssignForm({ people, onAssign }) {
   const [choice, setChoice] = useState(people[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
   if (people.length === 0) return null;
+  const selected = people.some((p) => p.id === choice) ? choice : people[0].id;
+  async function assign() {
+    setBusy(true);
+    try {
+      await onAssign(selected);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
       <TextField
         select
         size="small"
-        value={choice}
+        value={selected}
         onChange={(e) => setChoice(e.target.value)}
+        disabled={busy}
         slotProps={{ select: { native: true }, htmlInput: { 'aria-label': 'Gate staff' } }}
       >
         {people.map((p) => (
           <option key={p.id} value={p.id}>{p.name}</option>
         ))}
       </TextField>
-      <Button variant="outlined" size="small" onClick={() => onAssign(choice)}>Assign</Button>
+      <Button variant="outlined" size="small" disabled={busy} onClick={assign}>Assign</Button>
     </Stack>
   );
 }

@@ -80,6 +80,82 @@ describe('Camera', () => {
     unmount();
     await act(async () => resolve({ getTracks: () => [track] }));
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled();
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it('handles missing mediaDevices without throwing', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined });
+    render(<Camera active onCode={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('camera is unavailable');
+  });
+
+  it('ignores errors after unmount and skips overlapping BarcodeDetector frames', async () => {
+    let rejectMedia;
+    navigator.mediaDevices.getUserMedia.mockReturnValueOnce(new Promise((_, r) => (rejectMedia = r)));
+    const { unmount: unmountErr } = render(<Camera active onCode={vi.fn()} />);
+    unmountErr();
+    await act(async () => rejectMedia(new Error('late deny')));
+
+    // Slow play() aborted on unmount.
+    let resolvePlay;
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValueOnce(new Promise((r) => (resolvePlay = r))),
+    });
+    const { unmount: unmountPlay } = render(<Camera active onCode={vi.fn()} />);
+    await waitFor(() => expect(resolvePlay).toBeTruthy());
+    unmountPlay();
+    await act(async () => resolvePlay());
+    expect(track.stop).toHaveBeenCalled();
+
+    // Overlapping detect() calls are skipped while one is in flight.
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, writable: true, value: vi.fn().mockResolvedValue() });
+    let resolveDetect;
+    let detectCalls = 0;
+    window.BarcodeDetector = class {
+      detect() {
+        detectCalls++;
+        return new Promise((r) => (resolveDetect = r));
+      }
+    };
+    const onCode = vi.fn();
+    const { unmount: unmountDetect } = render(<Camera active onCode={onCode} interval={5} />);
+    await waitFor(() => expect(detectCalls).toBe(1));
+    await new Promise((r) => setTimeout(r, 25));
+    expect(detectCalls).toBe(1);
+    unmountDetect();
+    await act(async () => resolveDetect([{ rawValue: 'late' }]));
+    expect(onCode).not.toHaveBeenCalled();
+  });
+
+  it('stops late ZXing imports and decoders after unmount', async () => {
+    let resolveImport;
+    const loadZXing1 = vi.fn().mockReturnValue(new Promise((r) => (resolveImport = r)));
+    const { unmount: unmount1 } = render(<Camera active onCode={vi.fn()} loadZXing={loadZXing1} />);
+    await waitFor(() => expect(loadZXing1).toHaveBeenCalled());
+    unmount1();
+    await act(async () => resolveImport({ BrowserQRCodeReader: class {} }));
+
+    const stop = vi.fn();
+    let resolveDecode;
+    let callback;
+    const loadZXing2 = vi.fn().mockResolvedValue({
+      BrowserQRCodeReader: class {
+        decodeFromVideoElement(_video, cb) {
+          callback = cb;
+          return new Promise((r) => (resolveDecode = r));
+        }
+      },
+    });
+    const onCode = vi.fn();
+    const { unmount: unmount2 } = render(<Camera active onCode={onCode} loadZXing={loadZXing2} />);
+    await waitFor(() => expect(resolveDecode).toBeTruthy());
+    unmount2();
+    act(() => callback({ getText: () => 'after-unmount' }));
+    await act(async () => resolveDecode({ stop }));
+    expect(stop).toHaveBeenCalled();
+    expect(onCode).not.toHaveBeenCalled();
   });
 
   it('does nothing while inactive', () => {

@@ -1,9 +1,9 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { render } from '../test/render';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, resetSessionCache } from '../lib/api';
+import { ApiError, api, onSignedOut, resetSessionCache } from '../lib/api';
 import { me } from '../test/apiMock';
 import { InviteAccept } from './InviteAccept';
 import { initials } from './ProfileMenu';
@@ -81,6 +81,20 @@ describe('StaffShell', () => {
     render(<StaffShell roles={['gate']}>{() => null}</StaffShell>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Check the VPN');
   });
+
+  it('returns to sign-in when a child request receives signed_out', async () => {
+    let fire;
+    const unsub = vi.fn();
+    onSignedOut.mockImplementationOnce((fn) => {
+      fire = fn;
+      return unsub;
+    });
+    api.me.mockResolvedValue(me('support'));
+    render(<StaffShell roles={['support']}>{(m) => <p>Hello {m.staff.name}</p>}</StaffShell>);
+    expect(await screen.findByText('Hello Staff One')).toBeInTheDocument();
+    act(() => fire());
+    expect(screen.getByRole('heading', { name: 'Staff sign-in' })).toBeInTheDocument();
+  });
 });
 
 describe('SignIn', () => {
@@ -90,15 +104,16 @@ describe('SignIn', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
   }
 
-  it('signs in with email and password', async () => {
+  it('signs in with email and password and re-enables if session reload keeps SignIn mounted', async () => {
     const user = userEvent.setup();
-    const onSignedIn = vi.fn();
+    const onSignedIn = vi.fn().mockResolvedValue(undefined);
     api.login.mockResolvedValue({ staff: {} });
     render(<SignIn onSignedIn={onSignedIn} />);
     await fill(user);
     expect(onSignedIn).toHaveBeenCalled();
     expect(api.login).toHaveBeenCalledWith('org@example.org', 'correct horse');
     expect(resetSessionCache).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 
   it('explains a failure', async () => {

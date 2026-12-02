@@ -150,23 +150,51 @@ describe('Orders', () => {
     await user.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Search failed.')).toBeInTheDocument();
   });
+
+  it('hides resend and refund actions on non-paid orders', async () => {
+    api.order.mockResolvedValue({ ...detail, order: { ...detail.order, status: 'refunded' }, history: [] });
+    render(<Orders me={me('organizer')} initialRef="AB12C-DE34F" />);
+    expect(await screen.findByText('Order AB12C-DE34F')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resend tickets' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refund order' })).not.toBeInTheDocument();
+  });
 });
 
 describe('Finance', () => {
-  const ledger = { captured_minor: 2, paid_orders_minor: 1, refunded_minor: 1, refund_open_minor: 0, refund_failed_minor: 0, review_minor: 0 };
-  it('shows the ledger and what needs attention', async () => {
+  const ledger = {
+    captured_minor: 2, paid_orders_minor: 1, refunded_minor: 1, refund_open_minor: 0, refund_failed_minor: 0, review_minor: 0,
+    offline_cash_minor: 10000, offline_bank_minor: 20000, offline_bkash_minor: 30000,
+  };
+  it('shows the ledger, offline breakdown, currency, and what needs attention', async () => {
     api.finance.mockResolvedValue({ ledger, balanced: true, queue: [
       { kind: 'refund', public_ref: 'A', status: 'failed', amount_minor: 1, detail: 'organizer: x', updated_at: '2027-01-01T00:00:00Z' },
       { kind: 'payment_review', public_ref: 'B', status: 'review', amount_minor: 1, detail: 'bkash T', updated_at: '2027-01-01T00:00:00Z' },
     ] });
-    render(<Finance />);
+    render(<Finance me={{ events: [{ currency: 'USD' }] }} />);
     expect(await screen.findByText('The ledger balances.')).toBeInTheDocument();
+    expect(screen.getByText('Offline desk breakdown')).toBeInTheDocument();
+    expect(screen.getByText('$100.00')).toBeInTheDocument();
+    expect(screen.getByText('$200.00')).toBeInTheDocument();
+    expect(screen.getByText('$300.00')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'Refund' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'Payment review' })).toBeInTheDocument();
   });
 
-  it('warns when the ledger does not balance, and handles errors', async () => {
-    api.finance.mockResolvedValueOnce({ ledger, balanced: false, queue: [] }).mockRejectedValueOnce(new ApiError(403, 'forbidden', 'No.'));
+  it('warns when the ledger does not balance, ignores stale responses, and handles errors', async () => {
+    let slowResolve;
+    let slowReject;
+    api.finance.mockReturnValueOnce(new Promise((r) => { slowResolve = r; }));
+    const a = render(<Finance />);
+    a.unmount();
+    slowResolve({ ledger, balanced: true, queue: [] });
+
+    api.finance.mockReturnValueOnce(new Promise((_, r) => { slowReject = r; }));
+    const b = render(<Finance />);
+    b.unmount();
+    slowReject(new ApiError(500, 'internal', 'stale'));
+
+    api.finance.mockResolvedValueOnce({ ledger: { captured_minor: 2, paid_orders_minor: 1, refunded_minor: 1, refund_open_minor: 0, refund_failed_minor: 0, review_minor: 0 }, balanced: false, queue: [] })
+      .mockRejectedValueOnce(new ApiError(403, 'forbidden', 'No.'));
     render(<Finance />);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
     expect(await screen.findByText(/does not balance/)).toBeInTheDocument();
@@ -198,22 +226,32 @@ describe('EventEditor', () => {
     await user.clear(screen.getByLabelText('Lineup (comma separated)'));
     await user.type(screen.getByLabelText('Lineup (comma separated)'), 'X, , Y');
     await user.click(screen.getByRole('button', { name: 'Save details' }));
-    expect(await screen.findByText(/Saved\. Publish/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved\. Pricing, limits, and sale windows apply immediately/)).toBeInTheDocument();
     expect(api.updateEvent.mock.calls[0][1]).toMatchObject({ title: 'Renamed', lineup: ['X', 'Y'], max_per_order: 6, price_minor: 150000 });
     await user.clear(screen.getByLabelText('Capacity'));
     await user.type(screen.getByLabelText('Capacity'), '5');
     await user.click(screen.getByRole('button', { name: 'Change capacity' }));
-    expect(await screen.findByText('capacity cannot go below 12')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('capacity cannot go below 12');
     await user.click(screen.getByRole('button', { name: 'Change capacity' }));
     expect(await screen.findByText('Capacity updated.')).toBeInTheDocument();
+    // Cancelling the publish dialog closes it without publishing.
     await user.click(screen.getByRole('button', { name: 'Publish to the buyer site' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.publish).not.toHaveBeenCalled();
+    // Confirming publish keeps the "Published." banner even after published_revision bumps.
+    api.event.mockResolvedValue({ ...eventData, event: { ...eventData.event, published_revision: 3, doors_at: '2027-02-14T12:00:00Z' } });
+    await user.click(screen.getByRole('button', { name: 'Publish to the buyer site' }));
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
     expect(await screen.findByText('Published.')).toBeInTheDocument();
+    expect(await screen.findByText(/Published revision 3/)).toBeInTheDocument();
   });
 
   it('handles drafts, errors and no event', async () => {
-    api.event.mockResolvedValueOnce({ ...eventData, event: { ...eventData.event, status: 'draft' } });
+    api.event.mockResolvedValueOnce({ ...eventData, event: { ...eventData.event, status: 'draft', doors_at: '2027-02-14T12:00:00Z' } });
     render(<EventEditor me={me('organizer')} />);
     expect(await screen.findByText('Not published')).toBeInTheDocument();
+    expect(screen.getByLabelText('Doors open (UTC, optional)')).toHaveValue('2027-02-14T12:00:00Z');
     api.event.mockRejectedValueOnce(new ApiError(500, 'internal', 'Down.'));
     render(<EventEditor me={me('organizer')} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Down.');
@@ -256,6 +294,39 @@ describe('People', () => {
     await user.click(screen.getByRole('button', { name: 'Create invitation' }));
     expect(await screen.findByText('https://gate.test/invite/#tok')).toBeInTheDocument();
     expect(api.invite).toHaveBeenLastCalledWith('new@example.org', 'New Person', 'support');
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('');
+    expect(screen.getByLabelText(/^Email/)).toHaveValue('');
+  });
+
+  it('falls back to the first active gate staff if the previously chosen staff is removed', async () => {
+    const user = userEvent.setup();
+    api.gates.mockResolvedValue({ gates: [{ id: 'g1', name: 'North', staff: [] }] });
+    api.staff
+      .mockResolvedValueOnce({
+        staff: [
+          { id: 's1', name: 'Org', email: 'o@example.org', role: 'organizer', status: 'active' },
+          { id: 's2', name: 'Gate A', email: 'a@example.org', role: 'gate', status: 'active' },
+          { id: 's3', name: 'Gate B', email: 'b@example.org', role: 'gate', status: 'active' },
+        ],
+      })
+      .mockResolvedValueOnce({
+        staff: [
+          { id: 's1', name: 'Org', email: 'o@example.org', role: 'organizer', status: 'active' },
+          { id: 's2', name: 'Gate A', email: 'a@example.org', role: 'gate', status: 'disabled' },
+          { id: 's3', name: 'Gate B', email: 'b@example.org', role: 'gate', status: 'active' },
+        ],
+      });
+    api.disable.mockResolvedValue({});
+    api.assign.mockResolvedValue({});
+    render(<People me={me('organizer')} />);
+    expect(await screen.findByLabelText('Gate staff')).toHaveValue('s2');
+    // Revoke Gate A so s2 is no longer active; AssignForm must fall back to s3.
+    await user.click(screen.getAllByRole('button', { name: 'Revoke access' })[0]);
+    await user.type(screen.getByLabelText(/Reason for/), 'left');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByLabelText('Gate staff')).toHaveValue('s3'));
+    await user.click(screen.getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(api.assign).toHaveBeenCalledWith('g1', 's3'));
   });
 
   it('handles no gate staff, loading and errors', async () => {
@@ -283,16 +354,27 @@ describe('People without gates', () => {
     render(<People me={me('organizer')} />);
     expect(await screen.findByText('No gates yet.')).toBeInTheDocument();
   });
+
+  it('still allows managing and inviting staff before an event exists', async () => {
+    api.staff.mockResolvedValue(staffList);
+    render(<People me={{ ...me('organizer'), events: [] }} />);
+    expect(await screen.findByText('There is no event yet.')).toBeInTheDocument();
+    expect(api.gates).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Create invitation' })).toBeInTheDocument();
+  });
 });
 
 describe('AuditLog', () => {
-  it('lists recent staff actions', async () => {
+  it('lists recent staff actions, handles empty state and errors', async () => {
     api.audit.mockResolvedValueOnce({ entries: [{ at: '2027-01-01T00:00:00Z', actor: 'Org', action: 'event.publish', object_kind: 'event', object_id: '0123456789', reason: '' }] })
+      .mockResolvedValueOnce({ entries: [] })
       .mockRejectedValueOnce(new ApiError(403, 'forbidden', 'No.'));
     render(<AuditLog />);
     expect(screen.getByText('Loading…')).toBeInTheDocument();
     expect(await screen.findByRole('cell', { name: 'event.publish' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'event 01234567' })).toBeInTheDocument();
+    render(<AuditLog />);
+    expect(await screen.findByText('No staff actions yet.')).toBeInTheDocument();
     render(<AuditLog />);
     expect(await screen.findByRole('alert')).toHaveTextContent('No.');
   });

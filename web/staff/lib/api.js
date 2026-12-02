@@ -11,6 +11,13 @@ export class ApiError extends Error {
 
 const GENERIC = 'Something went wrong. Please try again.';
 
+const signedOutListeners = new Set();
+
+export function onSignedOut(fn) {
+  signedOutListeners.add(fn);
+  return () => signedOutListeners.delete(fn);
+}
+
 export async function request(path, { method = 'GET', body, headers = {} } = {}) {
   let res;
   try {
@@ -26,7 +33,12 @@ export async function request(path, { method = 'GET', body, headers = {} } = {})
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const e = data?.error ?? {};
-    throw new ApiError(res.status, e.code ?? 'unknown', e.message ?? GENERIC, e);
+    const code = e.code ?? 'unknown';
+    if (res.status === 401 && code === 'signed_out') {
+      csrf = null;
+      signedOutListeners.forEach((fn) => fn());
+    }
+    throw new ApiError(res.status, code, e.message ?? GENERIC, e);
   }
   return data;
 }
@@ -51,8 +63,16 @@ export function resetSessionCache() {
 }
 
 export async function write(path, body, headers = {}) {
-  const token = await csrfToken();
-  return request(path, { method: 'POST', body, headers: { ...headers, 'X-CSRF-Token': token } });
+  const send = async () => request(path, { method: 'POST', body, headers: { ...headers, 'X-CSRF-Token': await csrfToken() } });
+  try {
+    return await send();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'bad_csrf') {
+      csrf = null;
+      return send();
+    }
+    throw err;
+  }
 }
 
 const enc = encodeURIComponent;

@@ -9,7 +9,7 @@ import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { deviceId } from '../lib/device';
-import { beep } from '../lib/sound';
+import { beep, unlockAudio } from '../lib/sound';
 import { Camera } from './Camera';
 import { Cancel as CancelIcon, CheckCircle as CheckCircleIcon, Warning as WarningIcon, WifiOff as WifiOffIcon } from './icons';
 import { PageContainer } from './PageContainer';
@@ -18,12 +18,13 @@ import { EmptyState, LoadingState } from './States';
 
 // A ticket QR opened directly (the phone camera opens /scan#<credential>).
 // It is only offered for confirmation: opening a link never admits anyone.
-function takeHashScan() {
+// Pure read (StrictMode-safe): the hash is stripped in an effect after mount.
+function readHashScan() {
   const hash = window.location.hash.slice(1);
-  if (!hash) return null;
-  window.history.replaceState(null, '', window.location.pathname);
-  return `${window.location.origin}/scan#${hash}`;
+  return hash ? `${window.location.origin}/scan#${hash}` : null;
 }
+
+const defaultRequestId = () => crypto.randomUUID();
 
 // The verdict is carried by colour, icon, words and sound together.
 const LOOK = {
@@ -44,7 +45,8 @@ function Verdict({ bgcolor, color, icon: VerdictIcon, title, children }) {
 
 function Result({ result }) {
   const look = LOOK[result.outcome] ?? { tone: 'error', icon: CancelIcon };
-  const time = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const time = (iso) =>
+    new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Dhaka' });
   return (
     <Verdict
       bgcolor={`${look.tone}.main`}
@@ -53,12 +55,12 @@ function Result({ result }) {
       title={result.replay ? 'Previous scan confirmed' : result.message}
     >
       {result.ticket && <Typography>{result.ticket}</Typography>}
-      {result.holder_name && (
+      {result.outcome === 'admitted' && result.holder_name && (
         <Typography sx={{ fontWeight: 700 }}>
           Check photo ID: {result.holder_name}, age {result.holder_age}
         </Typography>
       )}
-      {result.first_gate && (
+      {result.outcome === 'already_used' && result.first_gate && (
         <Typography>
           First admitted at {result.first_gate}, {time(result.first_at)}. Send the holder to the supervisor.
         </Typography>
@@ -76,26 +78,43 @@ const big = { width: '100%', minHeight: 64, fontSize: '1.25rem' };
  * acknowledged. A lost answer is retried with the same request ID, so it can
  * never admit twice; the screen never shows green without the server.
  */
-export function Scanner({ me, makeRequestId = () => crypto.randomUUID(), readHash = takeHashScan, CameraView = Camera }) {
+export function Scanner({ me, makeRequestId = defaultRequestId, readHash = readHashScan, CameraView = Camera }) {
   const slug = me.events[0]?.slug;
   const [gates, setGates] = useState(null);
+  const [gateError, setGateError] = useState(null);
+  const [gateTry, setGateTry] = useState(0);
   const [gate, setGate] = useState('');
   const [phase, setPhase] = useState('idle');
   const [result, setResult] = useState(null);
   const [code, setCode] = useState('');
   const [linked, setLinked] = useState(readHash);
   const last = useRef(null);
+  const armed = useRef(false);
 
   useEffect(() => {
-    if (!slug) return;
+    if (linked && window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, [linked]);
+
+  useEffect(() => {
+    if (!slug) return undefined;
+    let active = true;
     api
       .myGates(slug)
       .then((res) => {
+        if (!active) return;
         setGates(res.gates);
         setGate(res.gates[0]?.id ?? '');
+        setGateError(null);
       })
-      .catch(() => setGates([]));
-  }, [slug]);
+      .catch((err) => {
+        if (active) setGateError(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, gateTry]);
 
   const send = useCallback((req) => {
     setPhase('deciding');
@@ -127,14 +146,36 @@ export function Scanner({ me, makeRequestId = () => crypto.randomUUID(), readHas
 
   const onCode = useCallback(
     (text) => {
-      if (phase === 'armed') submit({ qr: text });
+      if (!armed.current) return;
+      armed.current = false;
+      submit({ qr: text });
     },
-    [phase, submit],
+    [submit],
   );
 
   let body;
   if (!slug) body = <EmptyState title="There is no event to scan for." />;
-  else if (gates === null) body = <LoadingState label="Loading your gates…" />;
+  else if (gateError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button
+            color="inherit"
+            size="small"
+            onClick={() => {
+              setGateError(null);
+              setGateTry((n) => n + 1);
+            }}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {gateError}
+      </Alert>
+    );
+  } else if (gates === null) body = <LoadingState label="Loading your gates…" />;
   else if (gates.length === 0) body = <Alert severity="warning">You are not assigned to a gate. Ask the organizer.</Alert>;
   else {
     body = (
@@ -165,13 +206,28 @@ export function Scanner({ me, makeRequestId = () => crypto.randomUUID(), readHas
         )}
 
         {phase === 'idle' && (
-          <Button variant="contained" size="large" sx={big} onClick={() => setPhase('armed')}>
+          <Button
+            variant="contained"
+            size="large"
+            sx={big}
+            onClick={() => {
+              unlockAudio();
+              armed.current = true;
+              setPhase('armed');
+            }}
+          >
             Admit next
           </Button>
         )}
         <CameraView active={phase === 'armed'} onCode={onCode} />
         {phase === 'armed' && (
-          <Button variant="outlined" onClick={() => setPhase('idle')}>
+          <Button
+            variant="outlined"
+            onClick={() => {
+              armed.current = false;
+              setPhase('idle');
+            }}
+          >
             Cancel scan
           </Button>
         )}

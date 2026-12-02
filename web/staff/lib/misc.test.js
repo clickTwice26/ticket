@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { money, when } from './format';
-import { beep } from './sound';
+import { beep, unlockAudio } from './sound';
 
 describe('format', () => {
   it('formats money and Dhaka times', () => {
@@ -12,23 +12,46 @@ describe('format', () => {
 });
 
 describe('beep', () => {
-  it('plays two high tones for admit and one low tone otherwise', () => {
+  it('reuses one AudioContext, resumes when suspended, and plays tones', () => {
     const freqs = [];
+    let instances = 0;
+    const resume = vi.fn();
     class Ctx {
       currentTime = 0;
       destination = {};
+      state = 'suspended';
+      resume = resume;
+      constructor() {
+        instances++;
+      }
       createOscillator() {
         const o = { frequency: {}, connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
         freqs.push(o);
         return o;
       }
     }
+    unlockAudio(Ctx);
     beep(true, Ctx);
     beep(false, Ctx);
+    expect(instances).toBe(1);
+    expect(resume).toHaveBeenCalledTimes(3);
     expect(freqs.map((o) => o.frequency.value)).toEqual([880, 1320, 220]);
+
+    // Recreates if the context was closed.
+    class ClosedCtx {
+      currentTime = 0;
+      destination = {};
+      state = 'closed';
+      createOscillator() {
+        return { frequency: {}, connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
+      }
+    }
+    beep(true, ClosedCtx);
+    beep(true, ClosedCtx);
   });
 
   it('is silent when audio is unavailable', () => {
+    expect(() => unlockAudio(undefined)).not.toThrow();
     expect(() => beep(true, undefined)).not.toThrow();
   });
 });

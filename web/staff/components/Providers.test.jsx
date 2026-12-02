@@ -52,8 +52,13 @@ describe('Providers', () => {
     expect(renderToString(<Providers><Probe /></Providers>)).toContain('<p>kachim</p>');
   });
 
-  it('ignores an unknown saved theme', async () => {
+  it('ignores an unknown or prototype-chain saved theme', async () => {
     window.localStorage.setItem('kachim.theme', 'neon');
+    const first = render(<Probe />, { wrapper: Providers });
+    expect(await screen.findByText('kachim', { selector: 'p' })).toBeInTheDocument();
+    first.unmount();
+
+    window.localStorage.setItem('kachim.theme', 'toString');
     render(<Probe />, { wrapper: Providers });
     expect(await screen.findByText('kachim', { selector: 'p' })).toBeInTheDocument();
   });

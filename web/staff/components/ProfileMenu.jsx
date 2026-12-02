@@ -23,9 +23,10 @@ import {
   Palette as PaletteIcon,
 } from './icons';
 
-/** "Staff One" → "SO", "Rahim" → "R". */
+/** "Staff One" → "SO", "Rahim" → "R", "" → "?". */
 export function initials(name) {
-  const parts = name.trim().split(/\s+/);
+  const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
   return (parts[0][0] + (parts.length > 1 ? parts.at(-1)[0] : '')).toUpperCase();
 }
 

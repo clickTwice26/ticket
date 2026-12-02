@@ -4,49 +4,69 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import { useEffect, useRef, useState } from 'react';
 
+const defaultLoadZXing = () => import('@zxing/browser');
+
 /**
  * Rear camera that reports QR codes while active. Uses the browser's built-in
  * BarcodeDetector where available (Android Chrome) and loads the pinned ZXing
  * decoder only on devices without it.
  */
-export function Camera({ active, onCode, loadZXing = () => import('@zxing/browser'), interval = 250 }) {
+export function Camera({ active, onCode, loadZXing = defaultLoadZXing, interval = 250 }) {
   const video = useRef(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!active) return undefined;
+    const el = video.current;
     let stream = null;
     let timer = null;
     let controls = null;
     let stopped = false;
 
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment' }, audio: false })
-      .then(async (s) => {
-        stream = s;
+    async function start() {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      if (stopped) {
+        s.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = s;
+      el.srcObject = s;
+      await el.play?.();
+      if (stopped) return;
+      if ('BarcodeDetector' in window) {
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        let detecting = false;
+        timer = setInterval(async () => {
+          if (detecting) return;
+          detecting = true;
+          const codes = await detector.detect(el).catch(() => []);
+          detecting = false;
+          if (!stopped && codes.length > 0) onCode(codes[0].rawValue);
+        }, interval);
+      } else {
+        const { BrowserQRCodeReader } = await loadZXing();
         if (stopped) return;
-        video.current.srcObject = s;
-        await video.current.play?.();
-        if ('BarcodeDetector' in window) {
-          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-          timer = setInterval(async () => {
-            const codes = await detector.detect(video.current).catch(() => []);
-            if (codes.length > 0) onCode(codes[0].rawValue);
-          }, interval);
-        } else {
-          const { BrowserQRCodeReader } = await loadZXing();
-          controls = await new BrowserQRCodeReader().decodeFromVideoElement(video.current, (result) => {
-            if (result) onCode(result.getText());
-          });
+        const ctrl = await new BrowserQRCodeReader().decodeFromVideoElement(el, (result) => {
+          if (!stopped && result) onCode(result.getText());
+        });
+        if (stopped) {
+          ctrl.stop();
+          return;
         }
-      })
-      .catch(() => setError('The camera is unavailable. Allow camera access, or type the code below.'));
+        controls = ctrl;
+      }
+    }
+
+    start().catch(() => {
+      if (!stopped) setError('The camera is unavailable. Allow camera access, or type the code below.');
+    });
 
     return () => {
       stopped = true;
       clearInterval(timer);
       controls?.stop();
       stream?.getTracks().forEach((t) => t.stop());
+      el.srcObject = null;
     };
   }, [active, onCode, loadZXing, interval]);
 

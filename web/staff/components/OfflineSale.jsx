@@ -63,7 +63,7 @@ function SaleForm({ event }) {
   const [busy, setBusy] = useState(false);
   const [sold, setSold] = useState(null);
   const set = (name) => (e) => setForm({ ...form, [name]: e.target.value });
-  const total = (Number(form.quantity) || 0) * event.price_minor;
+  const total = Math.max(0, Number(form.quantity) || 0) * event.price_minor;
 
   async function submit(e) {
     e.preventDefault();
@@ -71,7 +71,7 @@ function SaleForm({ event }) {
     try {
       const order = await api.sellOffline(
         event.slug,
-        { ...form, quantity: Number(form.quantity), age: Number(form.age) },
+        { ...form, quantity: Number(form.quantity), age: form.age.trim() === '' ? -1 : Number(form.age) },
         key,
       );
       setSold({ order, method: form.method });

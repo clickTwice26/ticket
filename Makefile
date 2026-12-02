@@ -25,7 +25,7 @@ NODE := $(DOCKER_RUN) -w /repo/web -e npm_config_cache=/repo/.cache/npm \
 
 .PHONY: help up down reset cache seed publish-dev app-up app-down staff-invite \
 	go-fmt go-fmt-fix go-vet go-test go-cover go-build go-vulncheck migrate \
-	web-install web-lint web-test web-build \
+	web-install web-lint web-test web-audit web-build \
 	no-pragmas verify verify-go verify-web
 
 help: ## List targets
@@ -93,16 +93,24 @@ app-down: ## Stop the local application stack (keeps data)
 
 # ---------- Web ----------
 
-web-install: cache
-	$(NODE) npm ci --no-audit --no-fund
+WEB_INSTALLED := web/node_modules/.installed
 
-web-lint: web-install
+$(WEB_INSTALLED): web/package-lock.json | cache
+	$(NODE) sh -c 'npm ci --no-audit --no-fund && touch node_modules/.installed'
+
+web-install: cache ## Force-reinstall frontend dependencies via npm ci
+	$(NODE) sh -c 'npm ci --no-audit --no-fund && touch node_modules/.installed'
+
+web-lint: $(WEB_INSTALLED)
 	$(NODE) npm run lint --workspaces
 
-web-test: web-install ## Frontend tests with the 100% coverage gate
+web-test: $(WEB_INSTALLED) ## Frontend tests with the 100% coverage gate
 	$(NODE) npm run test:coverage --workspaces
 
-web-build: web-install ## Static exports into web/*/out
+web-audit: $(WEB_INSTALLED) ## Fail on high or critical frontend dependency vulnerabilities
+	$(NODE) npm audit --audit-level=high
+
+web-build: $(WEB_INSTALLED) ## Static exports into web/*/out
 	$(NODE) npm run build --workspaces
 
 # ---------- Gate ----------
@@ -111,7 +119,7 @@ no-pragmas: ## Fail on coverage-ignore or lint-disable comments
 	sh scripts/check-no-ignore-pragmas.sh
 
 verify-go: go-fmt go-vet go-cover go-vulncheck go-build
-verify-web: web-lint web-test web-build
+verify-web: web-lint web-test web-audit web-build
 
 verify: no-pragmas verify-go verify-web ## Everything that must pass before a manual push
 	@echo "verify: OK"

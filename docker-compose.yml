@@ -83,8 +83,10 @@ services:
       # keys come from systemd credentials and are backed up offline.
       TICKET_KEY: ${TICKET_KEY:-ZGV2LW9ubHktdGlja2V0LWtleS1ub3QtZm9yLXByb2Q=}
       # The staff app, served locally by the web service on this port.
-      GATE_ORIGIN: ${GATE_ORIGIN:-http://localhost:8089}
+      GATE_ORIGIN: ${GATE_ORIGIN:-http://localhost:${STAFF_HOST_PORT:-8089}}
       # Development channels: messages appear at http://localhost:8088/dev/outbox
+      # DEV_OUTBOX is explicit opt-in for local dev; never set it in production.
+      DEV_OUTBOX: "true"
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-fake}
       SMTP_ADDR: ${SMTP_ADDR:-}
       SMTP_USERNAME: ${SMTP_USERNAME:-}

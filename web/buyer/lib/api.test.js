@@ -95,6 +95,19 @@ describe('api', () => {
     expect(err).toMatchObject({ status: 0, code: 'network' });
     expect(new ApiError(0, 'x', 'y').details).toEqual({});
   });
+
+  it('refreshes a stale CSRF token once on bad_csrf and rethrows other write errors', async () => {
+    fetchMock
+      .mockImplementationOnce(() => reply(200, { csrf_token: 'stale' }))
+      .mockImplementationOnce(() => reply(403, { error: { code: 'bad_csrf', message: 'Expired' } }))
+      .mockImplementationOnce(() => reply(200, { csrf_token: 'fresh' }))
+      .mockImplementationOnce(() => reply(200, { status: 'cancelled' }));
+    expect(await cancelOrder('R')).toEqual({ status: 'cancelled' });
+    expect(fetchMock.mock.calls[3][1].headers['X-CSRF-Token']).toBe('fresh');
+
+    fetchMock.mockImplementationOnce(() => reply(409, { error: { code: 'not_held', message: 'Done' } }));
+    await expect(cancelOrder('R')).rejects.toMatchObject({ code: 'not_held' });
+  });
 });
 
 describe('startCheckout', () => {

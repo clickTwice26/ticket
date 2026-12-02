@@ -67,13 +67,21 @@ export function resetSessionCache() {
   csrf = null;
 }
 
-export async function createOrder(idempotencyKey, booking) {
-  const token = await csrfToken();
-  return request('/api/v1/orders', {
-    method: 'POST',
-    body: booking,
-    headers: { 'X-CSRF-Token': token, 'Idempotency-Key': idempotencyKey },
-  });
+async function write(path, { body, headers = {} } = {}) {
+  const send = async () => request(path, { method: 'POST', body, headers: { ...headers, 'X-CSRF-Token': await csrfToken() } });
+  try {
+    return await send();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'bad_csrf') {
+      csrf = null;
+      return send();
+    }
+    throw err;
+  }
+}
+
+export function createOrder(idempotencyKey, booking) {
+  return write('/api/v1/orders', { body: booking, headers: { 'Idempotency-Key': idempotencyKey } });
 }
 
 export function getOrder(ref) {
@@ -82,20 +90,17 @@ export function getOrder(ref) {
 
 // Opens (or resumes) the payment session and returns the provider page URL.
 export async function startCheckout(ref) {
-  const token = await csrfToken();
-  const res = await request(`/api/v1/orders/${enc(ref)}/checkout`, { method: 'POST', headers: { 'X-CSRF-Token': token } });
+  const res = await write(`/api/v1/orders/${enc(ref)}/checkout`);
   return res.redirect_url;
 }
 
-export async function cancelOrder(ref) {
-  const token = await csrfToken();
-  return request(`/api/v1/orders/${enc(ref)}/cancel`, { method: 'POST', headers: { 'X-CSRF-Token': token } });
+export function cancelOrder(ref) {
+  return write(`/api/v1/orders/${enc(ref)}/cancel`);
 }
 
 // Trades the secret from an SMS pickup link for access in this browser session.
-export async function exchangePickup(secret) {
-  const token = await csrfToken();
-  return request('/api/v1/pickup/exchange', { method: 'POST', body: { secret }, headers: { 'X-CSRF-Token': token } });
+export function exchangePickup(secret) {
+  return write('/api/v1/pickup/exchange', { body: { secret } });
 }
 
 // Lists the orders this browser opened through pickup links.
@@ -103,7 +108,6 @@ export function listPickups() {
   return request('/api/v1/pickup');
 }
 
-export async function resendTickets(ref) {
-  const token = await csrfToken();
-  return request(`/api/v1/orders/${enc(ref)}/resend`, { method: 'POST', headers: { 'X-CSRF-Token': token } });
+export function resendTickets(ref) {
+  return write(`/api/v1/orders/${enc(ref)}/resend`);
 }

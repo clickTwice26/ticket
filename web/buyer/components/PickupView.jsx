@@ -6,32 +6,43 @@ import { exchangePickup, listPickups } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { TicketList } from './TicketList';
 
-// Reads and removes the secret from the URL fragment so it does not stay in
-// the address bar or browser history once exchanged.
-function takeSecret() {
-  const secret = window.location.hash.slice(1);
-  if (secret) {
+// Reads the secret from the URL fragment without stripping it yet so React
+// StrictMode re-runs and transient network failures do not lose the link.
+function readSecret() {
+  return window.location.hash.slice(1);
+}
+
+function clearHash() {
+  if (window.location.hash) {
     window.history.replaceState(null, '', window.location.pathname);
   }
-  return secret;
 }
 
 /**
  * The page an SMS pickup link opens. The secret is exchanged once for access
  * in this browser; after that the page lists the tickets without it.
  */
-export function PickupView({ getSecret = takeSecret, pollMs = 3000, maxPolls = 20 }) {
+export function PickupView({ getSecret = readSecret, pollMs = 3000, maxPolls = 20 }) {
   const [orders, setOrders] = useState(null);
   const [error, setError] = useState(null);
   const [polls, setPolls] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const secret = getSecret();
     (secret ? exchangePickup(secret) : listPickups())
-      .then((res) => setOrders(res.orders))
-      .catch((err) =>
-        setError(err.code === 'pickup_invalid' ? 'This ticket link is not valid or has expired.' : err.message),
-      );
+      .then((res) => {
+        if (cancelled) return;
+        if (secret) clearHash();
+        setOrders(res.orders);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err.code === 'pickup_invalid' ? 'This ticket link is not valid or has expired.' : err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [getSecret]);
 
   const preparing = orders?.some((o) => o.tickets.some((t) => !t.ready));

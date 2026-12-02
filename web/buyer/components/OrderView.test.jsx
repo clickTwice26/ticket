@@ -115,16 +115,33 @@ describe('OrderView', () => {
   });
 
   it('marks the hold expired when the countdown reaches zero', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const now = Date.now();
     getOrder.mockResolvedValue(
       order({ server_time: new Date(now).toISOString(), expires_at: new Date(now + 2000).toISOString() }),
     );
     render(<OrderView getRef={ref} />);
-    expect(await screen.findByRole('timer')).toHaveTextContent(/held for 0:0[12]/);
+    await act(async () => {});
+    expect(screen.getByRole('timer')).toHaveTextContent(/held for 0:02/);
     await act(async () => vi.advanceTimersByTime(3000));
     expect(screen.getByRole('status')).toHaveTextContent('This hold has expired');
     expect(screen.queryByRole('button', { name: /Release/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps polling instead of expiring locally while a payment is pending', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    getOrder.mockResolvedValue(
+      order({
+        payment_status: 'pending',
+        server_time: new Date(now).toISOString(),
+        expires_at: new Date(now + 1000).toISOString(),
+      }),
+    );
+    render(<OrderView getRef={ref} pollMs={5000} />);
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTime(2000));
+    expect(screen.getByText('Checking your payment…')).toBeInTheDocument();
   });
 
   it('releases the tickets on request', async () => {
@@ -156,7 +173,11 @@ describe('OrderView', () => {
   it.each([
     [{ status: 'expired' }, 'This hold has expired'],
     [{ status: 'paid', payment_status: 'succeeded' }, 'Payment received.'],
-    [{ status: 'refunded', payment_status: 'succeeded' }, 'This order was refunded'],
+    [{ status: 'refunded', payment_status: 'succeeded', timeline: [{ at, kind: 'refund_requested' }, { at, kind: 'order_refunded' }] }, 'Your refund is being processed'],
+    [
+      { status: 'refunded', payment_status: 'succeeded', timeline: [{ at, kind: 'refund_requested' }, { at, kind: 'refund_completed' }, { at, kind: 'order_refunded' }] },
+      'Your refund has been completed in full',
+    ],
     [{ status: 'held', payment_status: 'review' }, 'Our support team will contact you'],
     [{ status: 'expired', timeline: [{ at, kind: 'refund_requested' }] }, 'will be refunded in full'],
     [
@@ -229,5 +250,68 @@ describe('OrderView', () => {
     await user.click(await screen.findByRole('button', { name: 'Send my tickets again' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('sent a few minutes ago');
     expect(screen.getByRole('button', { name: 'Send my tickets again' })).toBeEnabled();
+  });
+
+  it('re-enables Pay when restored from bfcache and rejects non-http redirect URLs', async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    getOrder.mockResolvedValue(order());
+    startCheckout
+      .mockResolvedValueOnce('javascript:alert(1)')
+      .mockResolvedValueOnce('http://[invalid')
+      .mockResolvedValueOnce('https://pay.example/ok');
+    render(<OrderView getRef={ref} navigate={navigate} />);
+    const payBtn = await screen.findByRole('button', { name: /^Pay / });
+    await user.click(payBtn);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the payment page');
+    expect(navigate).not.toHaveBeenCalled();
+
+    await user.click(payBtn);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the payment page');
+    expect(navigate).not.toHaveBeenCalled();
+
+    await user.click(payBtn);
+    expect(navigate).toHaveBeenCalledWith('https://pay.example/ok');
+    expect(screen.getByRole('button', { name: 'Opening payment…' })).toBeDisabled();
+
+    // Non-persisted pageshow keeps busy; persisted pageshow (bfcache Back) resets it.
+    act(() => {
+      const e = new Event('pageshow');
+      e.persisted = false;
+      window.dispatchEvent(e);
+    });
+    expect(screen.getByRole('button', { name: 'Opening payment…' })).toBeDisabled();
+
+    act(() => {
+      const e = new Event('pageshow');
+      e.persisted = true;
+      window.dispatchEvent(e);
+    });
+    expect(screen.getByRole('button', { name: /^Pay / })).toBeEnabled();
+  });
+
+  it('ignores initial and polled order responses after unmount', async () => {
+    vi.useFakeTimers();
+    const initOk = deferred();
+    getOrder.mockReturnValueOnce(initOk.promise);
+    const a = render(<OrderView getRef={ref} />);
+    a.unmount();
+    await act(async () => initOk.resolve(order()));
+
+    const initErr = deferred();
+    getOrder.mockReturnValueOnce(initErr.promise);
+    const b = render(<OrderView getRef={ref} />);
+    b.unmount();
+    await act(async () => initErr.reject(new ApiError(500, 'internal', 'boom')));
+
+    const pollDef = deferred();
+    getOrder
+      .mockResolvedValueOnce(order({ payment_status: 'pending' }))
+      .mockReturnValueOnce(pollDef.promise);
+    const c = render(<OrderView getRef={ref} pollMs={50} />);
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTime(50));
+    c.unmount();
+    await act(async () => pollDef.resolve(order({ status: 'paid', payment_status: 'succeeded' })));
   });
 });

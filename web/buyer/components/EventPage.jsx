@@ -17,14 +17,25 @@ export function EventPage({ onBooked }) {
   const cta = useRef(null);
 
   useEffect(() => {
+    let active = true;
     loadEvent()
       .then((snap) => {
+        if (!active) return;
         setEvent(snap.event);
         return getAvailability(snap.event.slug)
-          .then(setAvailability)
-          .catch(() => setAvailability({ state: 'unknown' }));
+          .then((avail) => {
+            if (active) setAvailability(avail);
+          })
+          .catch(() => {
+            if (active) setAvailability({ state: 'unknown' });
+          });
       })
-      .catch(() => setFailed(true));
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (failed) {
@@ -97,6 +108,7 @@ export function EventPage({ onBooked }) {
             className="cta"
             href="/book/"
             onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
               setSheetOpen(true);
             }}

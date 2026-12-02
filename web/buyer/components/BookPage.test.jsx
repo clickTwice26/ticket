@@ -30,4 +30,18 @@ describe('BookPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('could not load this event');
     expect(screen.getByRole('heading', { name: 'Get tickets' })).toBeInTheDocument();
   });
+
+  it('ignores event responses that settle after unmount', () => {
+    let res;
+    let rej;
+    loadEvent.mockReturnValueOnce(new Promise((r) => { res = r; }));
+    const a = render(<BookPage />);
+    a.unmount();
+    res(snapshot);
+
+    loadEvent.mockReturnValueOnce(new Promise((_, r) => { rej = r; }));
+    const b = render(<BookPage />);
+    b.unmount();
+    rej(new ApiError(500, 'internal', 'boom'));
+  });
 });

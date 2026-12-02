@@ -17,6 +17,11 @@ export function BookingSheet({ event, onClose, onBooked }) {
 
   useEffect(() => {
     sheet.current.querySelector('select').focus();
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
   }, []);
 
   function keyDown(e) {

@@ -11,9 +11,17 @@ export function BookPage({ onBooked }) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    let active = true;
     loadEvent()
-      .then((snap) => setEvent(snap.event))
-      .catch(() => setFailed(true));
+      .then((snap) => {
+        if (active) setEvent(snap.event);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

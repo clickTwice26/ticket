@@ -1,7 +1,8 @@
+import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, exchangePickup, listPickups } from '../lib/api';
-import { tickets } from '../test/fixtures';
+import { deferred, tickets } from '../test/fixtures';
 import { PickupView } from './PickupView';
 
 vi.mock('../lib/api', async (importOriginal) => ({
@@ -30,19 +31,39 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('PickupView', () => {
-  it('exchanges the secret from the link and strips it from the address bar', async () => {
+  it('exchanges the secret from the link and strips it after success, even under StrictMode', async () => {
     window.history.pushState({}, '', '/pickup/#s3cret');
     exchangePickup.mockResolvedValue(pickup(tickets(3)));
-    render(<PickupView />);
+    render(
+      <StrictMode>
+        <PickupView />
+      </StrictMode>,
+    );
     expect(screen.getByText('Loading your tickets…')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Kachim Live' })).toBeInTheDocument();
     expect(exchangePickup).toHaveBeenCalledWith('s3cret');
+    expect(listPickups).not.toHaveBeenCalled();
     expect(window.location.hash).toBe('');
     const links = screen.getAllByRole('link', { name: 'Download PDF' });
     expect(links).toHaveLength(3);
     expect(links[2]).toHaveAttribute('href', '/api/v1/tickets/t3/pdf');
     expect(links[2]).toHaveAttribute('download', 'ticket-3-of-3.pdf');
     expect(screen.getByText(/Order AB12C-DE34F/)).toBeInTheDocument();
+  });
+
+  it('keeps the secret in the URL when exchange fails and ignores late rejections after unmount', async () => {
+    window.history.pushState({}, '', '/pickup/#keepme');
+    exchangePickup.mockRejectedValueOnce(new ApiError(0, 'network', 'offline'));
+    const { unmount } = render(<PickupView />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline');
+    expect(window.location.hash).toBe('#keepme');
+    unmount();
+
+    const pending = deferred();
+    exchangePickup.mockReturnValueOnce(pending.promise);
+    const view = render(<PickupView getSecret={() => 'late'} />);
+    view.unmount();
+    await act(async () => pending.reject(new ApiError(0, 'network', 'late')));
   });
 
   it('lists earlier pickups when opened without a secret', async () => {

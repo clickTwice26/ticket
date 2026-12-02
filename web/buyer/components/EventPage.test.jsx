@@ -42,6 +42,11 @@ describe('EventPage', () => {
     const cta = await screen.findByRole('link', { name: 'Get tickets' });
     expect(cta.getAttribute('href')).toMatch(/^\/book\/?$/);
     expect(document.querySelector('.status')).toBeEmptyDOMElement();
+    // Modified clicks (e.g. Ctrl+click to open in a new tab) must not hijack navigation.
+    await user.keyboard('{Control>}');
+    await user.click(cta);
+    await user.keyboard('{/Control}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await user.click(cta);
     expect(screen.getByRole('dialog', { name: 'Get tickets' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
@@ -90,5 +95,35 @@ describe('EventPage', () => {
     loadEvent.mockRejectedValue(new ApiError(404, 'unknown', 'missing'));
     render(<EventPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not load this event.');
+  });
+
+  it('ignores load and availability settlements after unmount', async () => {
+    let resEv;
+    let rejEv;
+    loadEvent.mockReturnValueOnce(new Promise((r) => { resEv = r; }));
+    const a = render(<EventPage />);
+    a.unmount();
+    resEv(snapshot);
+
+    loadEvent.mockReturnValueOnce(new Promise((_, r) => { rejEv = r; }));
+    const b = render(<EventPage />);
+    b.unmount();
+    rejEv(new ApiError(500, 'internal', 'boom'));
+
+    let resAv;
+    let rejAv;
+    loadEvent.mockResolvedValueOnce(snapshot);
+    getAvailability.mockReturnValueOnce(new Promise((r) => { resAv = r; }));
+    const c = render(<EventPage />);
+    await screen.findByRole('heading', { name: 'Kachim Live' });
+    c.unmount();
+    resAv(availability('on_sale'));
+
+    loadEvent.mockResolvedValueOnce(snapshot);
+    getAvailability.mockReturnValueOnce(new Promise((_, r) => { rejAv = r; }));
+    const d = render(<EventPage />);
+    await screen.findByRole('heading', { name: 'Kachim Live' });
+    d.unmount();
+    rejAv(new ApiError(503, 'internal', 'down'));
   });
 });

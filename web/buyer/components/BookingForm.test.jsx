@@ -59,11 +59,17 @@ describe('BookingForm', () => {
     expect(screen.getByText(/4,650\.00/, { selector: '.total' })).toBeInTheDocument();
   });
 
-  it('keeps the submit disabled while no quote is available', async () => {
-    getQuote.mockImplementation(() => Promise.reject(new ApiError(0, 'network', 'offline')));
+  it('shows quote errors with a retry button while keeping submit disabled', async () => {
+    const user = userEvent.setup();
+    getQuote
+      .mockRejectedValueOnce(new ApiError(0, 'network', 'offline'))
+      .mockResolvedValueOnce(quote(1));
     render(<BookingForm event={event} onBooked={vi.fn()} />);
-    await waitFor(() => expect(getQuote).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline');
     expect(screen.getByRole('button', { name: 'Hold tickets' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/1,550\.00/, { selector: '.total' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hold tickets' })).toBeEnabled();
   });
 
   it('submits the booking once and hands the order on', async () => {
@@ -81,6 +87,17 @@ describe('BookingForm', () => {
     const [key, body] = createOrder.mock.calls[0];
     expect(key).toMatch(/^[0-9a-f-]{36}$/);
     expect(body).toEqual({ event: 'live', quantity: 1, name: 'Nusrat Jahan', email: 'nusrat@example.com', phone: '+8801711000000', age: 28 });
+  });
+
+  it('sends -1 instead of 0 when age is left blank', async () => {
+    const user = userEvent.setup();
+    createOrder.mockRejectedValue(
+      new ApiError(422, 'invalid', 'Check the highlighted details.', { fields: { age: 'Enter your age.' } }),
+    );
+    render(<BookingForm event={event} onBooked={vi.fn()} />);
+    await screen.findByText(/1,550\.00/, { selector: '.total' });
+    await user.click(screen.getByRole('button', { name: 'Hold tickets' }));
+    expect(createOrder).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ age: -1 }));
   });
 
   it('reuses the idempotency key on retry and starts a new one after a change', async () => {

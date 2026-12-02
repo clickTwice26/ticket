@@ -23,6 +23,8 @@ export function BookingForm({ event, onBooked }) {
   const router = useRouter();
   const [values, setValues] = useState(EMPTY);
   const [latestQuote, setQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState(null);
+  const [quoteTry, setQuoteTry] = useState(0);
   // Only a quote for the quantity currently selected is shown or submittable.
   const quote = latestQuote?.quantity === Number(values.quantity) ? latestQuote : null;
   const [fieldErrors, setFieldErrors] = useState({});
@@ -33,12 +35,20 @@ export function BookingForm({ event, onBooked }) {
   useEffect(() => {
     let current = true;
     getQuote(event.slug, values.quantity)
-      .then((q) => current && setQuote(q))
-      .catch(() => current && setQuote(null));
+      .then((q) => {
+        if (!current) return;
+        setQuote(q);
+        setQuoteError(null);
+      })
+      .catch((err) => {
+        if (!current) return;
+        setQuote(null);
+        setQuoteError(err.message);
+      });
     return () => {
       current = false;
     };
-  }, [event.slug, values.quantity]);
+  }, [event.slug, values.quantity, quoteTry]);
 
   const change = (name) => (e) => {
     setValues((v) => ({ ...v, [name]: e.target.value }));
@@ -58,7 +68,7 @@ export function BookingForm({ event, onBooked }) {
         name: values.name,
         email: values.email,
         phone: values.phone,
-        age: Number(values.age),
+        age: values.age.trim() === '' ? -1 : Number(values.age),
       });
       (onBooked ?? ((o) => router.push(orderPath(o.ref))))(order);
     } catch (err) {
@@ -104,7 +114,14 @@ export function BookingForm({ event, onBooked }) {
         )}
       </Field>
 
-      <Summary quote={quote} />
+      <Summary
+        quote={quote}
+        error={quoteError}
+        onRetry={() => {
+          setQuoteError(null);
+          setQuoteTry((n) => n + 1);
+        }}
+      />
 
       {formError && <FormError error={formError} />}
 
@@ -116,7 +133,17 @@ export function BookingForm({ event, onBooked }) {
   );
 }
 
-function Summary({ quote }) {
+function Summary({ quote, error, onRetry }) {
+  if (error) {
+    return (
+      <div className="summary" role="alert">
+        <p>{error}</p>
+        <button type="button" className="secondary" onClick={onRetry}>
+          Try again
+        </button>
+      </div>
+    );
+  }
   if (!quote) {
     return (
       <p className="summary" aria-live="polite">

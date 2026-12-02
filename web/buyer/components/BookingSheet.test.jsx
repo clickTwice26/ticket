@@ -18,12 +18,16 @@ function renderSheet() {
 }
 
 describe('BookingSheet', () => {
-  it('is a labelled modal that starts on the first field', async () => {
-    renderSheet();
+  it('is a labelled modal that starts on the first field and locks body scroll', async () => {
+    const onClose = vi.fn();
+    const { unmount } = render(<BookingSheet event={snapshot.event} onClose={onClose} onBooked={vi.fn()} />);
     const dialog = screen.getByRole('dialog', { name: 'Get tickets' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(screen.getByLabelText('Tickets')).toHaveFocus();
+    expect(document.body.style.overflow).toBe('hidden');
     await screen.findByText(/1,550\.00/, { selector: '.total' });
+    unmount();
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('closes on Escape, the close button and a backdrop click only', async () => {

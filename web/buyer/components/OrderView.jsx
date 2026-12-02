@@ -10,6 +10,19 @@ function refFromLocation() {
   return new URLSearchParams(window.location.search).get('ref');
 }
 
+function safeRedirectUrl(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw, window.location.origin);
+  } catch {
+    throw new Error('Could not open the payment page. Please try again.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Could not open the payment page. Please try again.');
+  }
+  return raw;
+}
+
 function goTo(url) {
   window.location.assign(url);
 }
@@ -27,6 +40,7 @@ const HISTORY = {
   refund_completed: 'Refund completed',
   refund_failed: 'Refund passed to our support team',
   order_paid: 'Order paid',
+  order_refunded: 'Order refunded',
   order_expired: 'Hold expired',
   order_cancelled: 'Tickets released',
 };
@@ -41,28 +55,55 @@ export function OrderView({ getRef = refFromLocation, navigate = goTo, pollMs = 
   const [order, setOrder] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
-  const [polls, setPolls] = useState(0);
+  const [poll, setPoll] = useState({ phase: null, count: 0 });
 
   useEffect(() => {
+    let active = true;
     const ref = getRef();
     (ref ? getOrder(ref) : Promise.reject(new ApiError(0, 'missing_ref', 'This link is missing its order reference.')))
-      .then(setOrder)
-      .catch((err) => setError(err.code === 'order_not_found' ? 'We could not find this order in this browser.' : err.message));
+      .then((o) => {
+        if (active) setOrder(o);
+      })
+      .catch((err) => {
+        if (active) setError(err.code === 'order_not_found' ? 'We could not find this order in this browser.' : err.message);
+      });
+    return () => {
+      active = false;
+    };
   }, [getRef]);
 
-  const checking = order?.status === 'held' && order.payment_status === 'pending';
-  const rendering = order?.status === 'paid' && order.tickets.some((t) => !t.ready);
-  const waiting = checking || rendering;
   useEffect(() => {
-    if (!waiting || polls >= maxPolls) return undefined;
+    const onShow = (e) => {
+      if (e.persisted) setBusy(null);
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
+  const checking = order?.status === 'held' && order.payment_status === 'pending';
+  const delivering =
+    order?.status === 'paid' &&
+    (order.tickets.some((t) => !t.ready) || !order.deliveries.email?.status || !order.deliveries.sms?.status);
+  const pollPhase = checking ? 'checking' : delivering ? 'delivering' : null;
+  const polls = poll.phase === pollPhase ? poll.count : 0;
+  useEffect(() => {
+    if (!pollPhase || polls >= maxPolls) return undefined;
+    let active = true;
     const id = setTimeout(() => {
       getOrder(order.ref)
-        .then(setOrder)
+        .then((o) => {
+          if (active) setOrder(o);
+        })
         .catch(() => {})
-        .finally(() => setPolls((n) => n + 1));
+        .finally(() => {
+          if (active) setPoll((p) => ({ phase: pollPhase, count: p.phase === pollPhase ? p.count + 1 : 1 }));
+        });
     }, pollMs);
-    return () => clearTimeout(id);
-  }, [waiting, polls, maxPolls, pollMs, order?.ref]);
+    return () => {
+      active = false;
+      clearTimeout(id);
+    };
+  }, [pollPhase, polls, maxPolls, pollMs, order?.ref]);
 
   async function act(kind, work) {
     setBusy(kind);
@@ -75,7 +116,7 @@ export function OrderView({ getRef = refFromLocation, navigate = goTo, pollMs = 
     }
   }
 
-  const pay = () => act('pay', async () => navigate(await startCheckout(order.ref)));
+  const pay = () => act('pay', async () => navigate(safeRedirectUrl(await startCheckout(order.ref))));
   const [resent, setResent] = useState(false);
   const resend = () =>
     act('resend', async () => {
@@ -110,7 +151,10 @@ export function OrderView({ getRef = refFromLocation, navigate = goTo, pollMs = 
   return (
     <main className="page order">
       <h1>Your order {order.ref}</h1>
-      <Status order={order} onExpire={() => setOrder((o) => ({ ...o, status: 'expired' }))} />
+      <Status
+        order={order}
+        onExpire={() => setOrder((o) => (o.payment_status === 'pending' ? o : { ...o, status: 'expired' }))}
+      />
       <PaymentNote order={order} provider={provider} stillChecking={checking && polls < maxPolls} />
       {error && <p role="alert">{error}</p>}
       <dl className="summary">
@@ -211,9 +255,15 @@ function PaymentNote({ order, provider, stillChecking }) {
   } else if (order.payment_status === 'review') {
     text = 'We are checking your payment with the provider. Our support team will contact you; please do not pay again.';
   } else if (kinds.has('refund_completed')) {
-    text = 'Your payment arrived after the hold ended and has been refunded in full.';
+    text =
+      order.status === 'refunded'
+        ? 'Your refund has been completed in full.'
+        : 'Your payment arrived after the hold ended and has been refunded in full.';
   } else if (kinds.has('refund_requested')) {
-    text = 'Your payment arrived after the hold ended, so it will be refunded in full.';
+    text =
+      order.status === 'refunded'
+        ? 'Your refund is being processed and will be returned in full.'
+        : 'Your payment arrived after the hold ended, so it will be refunded in full.';
   }
   return (
     text && (

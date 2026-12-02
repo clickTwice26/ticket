@@ -128,6 +128,24 @@ func TestVoidStopsAdmission(t *testing.T) {
 	if err := Void(ctx, e.pool, e.staff, "nope", "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
 	}
+	if err := Void(ctx, e.pool, e.staff, "00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing uuid: %v", err)
+	}
+	// Voiding the last valid ticket revokes active pickup links and blocks PDF download.
+	oid2, ids2 := e.paid(1)
+	_, _ = e.pool.Exec(ctx, `INSERT INTO download_grant (order_id, secret_digest, expires_at) VALUES ($1, $2, now() + interval '1 day')`,
+		oid2, tickets.Digest("void-link"))
+	_, _ = e.pool.Exec(ctx, `INSERT INTO ticket_document (ticket_id, version, pdf, size_bytes, sha256)
+		VALUES ($1, 1, '%PDF', 4, decode(repeat('00', 32), 'hex'))`, ids2[0])
+	if err := Void(ctx, e.pool, e.staff, ids2[0], "cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tickets.Redeem(ctx, e.pool, "void-link"); !errors.Is(err, tickets.ErrGrantInvalid) {
+		t.Fatalf("pickup link survived void: %v", err)
+	}
+	if _, err := tickets.Document(ctx, e.pool, ids2[0]); !errors.Is(err, tickets.ErrNotFound) {
+		t.Fatalf("void ticket PDF still served: %v", err)
+	}
 }
 
 func TestReissueReplacesTheCredentials(t *testing.T) {
@@ -259,12 +277,52 @@ func TestRefundRefusals(t *testing.T) {
 	if err := RequestRefund(ctx, e.pool, e.staff, "00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
 	}
+	if err := RequestRefund(ctx, e.pool, e.staff, "not-a-uuid", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bad uuid: %v", err)
+	}
+	if err := RequestRefund(ctx, e.pool, e.staff, orderID, "   "); !errors.Is(err, ErrReason) {
+		t.Fatalf("whitespace reason: %v", err)
+	}
 	// An order whose tickets exist but whose payment was already refunded.
 	other, _ := e.paid(1)
 	_, _ = e.pool.Exec(ctx, `INSERT INTO refund (refund_ref, attempt_id, amount_minor, currency, reason)
 		SELECT 'RF-x', id, captured_minor, currency, 'duplicate_charge' FROM payment_attempt WHERE order_id = $1`, other)
 	if err := RequestRefund(ctx, e.pool, e.staff, other, "x"); !errors.Is(err, ErrNoPayment) {
 		t.Fatalf("no payment: %v", err)
+	}
+	// An order with one previously voided ticket can still be refunded, revoking pickup links.
+	partial, pids := e.paid(2)
+	_, _ = e.pool.Exec(ctx, `INSERT INTO download_grant (order_id, secret_digest, expires_at) VALUES ($1, $2, now() + interval '1 day')`,
+		partial, tickets.Digest("refund-link"))
+	if err := Void(ctx, e.pool, e.staff, pids[0], "one cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequestRefund(ctx, e.pool, e.staff, partial, "refund whole order"); err != nil {
+		t.Fatalf("refund with one void ticket: %v", err)
+	}
+	if e.status(pids[0]) != "void" || e.status(pids[1]) != "refund_pending" {
+		t.Fatalf("statuses after refund: %s %s", e.status(pids[0]), e.status(pids[1]))
+	}
+	if _, err := tickets.Redeem(ctx, e.pool, "refund-link"); !errors.Is(err, tickets.ErrGrantInvalid) {
+		t.Fatalf("pickup link survived refund: %v", err)
+	}
+	// Paid order with a ticket already in refund_pending is refused with ErrNotValid.
+	blocked, bids := e.paid(1)
+	_, _ = e.pool.Exec(ctx, `UPDATE ticket SET status = 'refund_pending' WHERE id = $1`, bids[0])
+	if err := RequestRefund(ctx, e.pool, e.staff, blocked, "x"); !errors.Is(err, ErrNotValid) {
+		t.Fatalf("refund_pending ticket: %v", err)
+	}
+	// Paid order with no tickets returns ErrNotFound.
+	empty, _ := e.paid(1)
+	_, _ = e.pool.Exec(ctx, `DELETE FROM ticket WHERE order_id = $1`, empty)
+	if err := RequestRefund(ctx, e.pool, e.staff, empty, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("paid order with no tickets: %v", err)
+	}
+	// Zero-amount paid order has no captured money to refund and returns ErrNoPayment.
+	freeOrder, _ := e.paid(1)
+	_, _ = e.pool.Exec(ctx, `UPDATE payment_attempt SET amount_minor = 0, captured_minor = 0 WHERE order_id = $1`, freeOrder)
+	if err := RequestRefund(ctx, e.pool, e.staff, freeOrder, "x"); !errors.Is(err, ErrNoPayment) {
+		t.Fatalf("zero-amount refund: %v", err)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,7 +34,10 @@ var (
 )
 
 func lockTicket(ctx context.Context, tx pgx.Tx, ticketID string) (orderID, status string, err error) {
-	err = tx.QueryRow(ctx, `SELECT order_id::text, status FROM ticket WHERE id::text = $1 FOR UPDATE`, ticketID).Scan(&orderID, &status)
+	if !dbx.IsUUID(ticketID) {
+		return "", "", ErrNotFound
+	}
+	err = tx.QueryRow(ctx, `SELECT order_id::text, status FROM ticket WHERE id = $1 FOR UPDATE`, ticketID).Scan(&orderID, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrNotFound
 	}
@@ -50,13 +54,15 @@ func check(status string) error {
 	return ErrNotValid
 }
 
-// Void makes an unused ticket unusable.
+// Void makes an unused ticket unusable. If it was the order's last valid
+// ticket, active pickup links for the order are also revoked.
 func Void(ctx context.Context, db dbx.DB, staffID, ticketID, reason string) error {
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return ErrReason
 	}
 	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
-		_, status, err := lockTicket(ctx, tx, ticketID)
+		orderID, status, err := lockTicket(ctx, tx, ticketID)
 		if err != nil {
 			return err
 		}
@@ -64,6 +70,11 @@ func Void(ctx context.Context, db dbx.DB, staffID, ticketID, reason string) erro
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE ticket SET status = 'void' WHERE id = $1`, ticketID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE download_grant SET revoked_at = now()
+			WHERE order_id = $1 AND revoked_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM ticket WHERE order_id = $1 AND status = 'valid')`, orderID); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Staff(staffID), "ticket.void", "ticket", ticketID, reason, nil)
@@ -74,6 +85,7 @@ func Void(ctx context.Context, db dbx.DB, staffID, ticketID, reason string) erro
 // old ones stop working; revokes the order's pickup links; and queues a new
 // PDF and delivery to the recorded contact.
 func Reissue(ctx context.Context, db dbx.DB, issuer *tickets.Issuer, staffID, ticketID, reason string) error {
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return ErrReason
 	}
@@ -108,13 +120,30 @@ func Reissue(ctx context.Context, db dbx.DB, issuer *tickets.Issuer, staffID, ti
 // settles. If any ticket was already admitted nothing changes: a supervisor
 // reviews that order instead.
 func RequestRefund(ctx context.Context, db dbx.DB, staffID, orderID, reason string) error {
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return ErrReason
 	}
+	if !dbx.IsUUID(orderID) {
+		return ErrNotFound
+	}
 	return dbx.InTx(ctx, db, func(tx pgx.Tx) error {
+		// Lock ticket_order before ticket/payment_attempt to match payments.finalize
+		// lock order and avoid deadlocks against concurrent settlement.
+		var ordStatus string
+		err := tx.QueryRow(ctx, `SELECT status FROM ticket_order WHERE id = $1 FOR UPDATE`, orderID).Scan(&ordStatus)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if ordStatus != "paid" {
+			return ErrNotValid
+		}
 		statuses, err := dbx.All[struct {
 			Status string `db:"status"`
-		}](ctx, tx, `SELECT status FROM ticket WHERE order_id::text = $1 ORDER BY id FOR UPDATE`, orderID)
+		}](ctx, tx, `SELECT status FROM ticket WHERE order_id = $1 ORDER BY id FOR UPDATE`, orderID)
 		if err != nil {
 			return err
 		}
@@ -122,8 +151,11 @@ func RequestRefund(ctx context.Context, db dbx.DB, staffID, orderID, reason stri
 			return ErrNotFound
 		}
 		for _, s := range statuses {
-			if err := check(s.Status); err != nil {
-				return err
+			if s.Status == "used" {
+				return ErrAdmitted
+			}
+			if s.Status != "valid" && s.Status != "void" {
+				return ErrNotValid
 			}
 		}
 		b := make([]byte, 10)
@@ -137,7 +169,7 @@ func RequestRefund(ctx context.Context, db dbx.DB, staffID, orderID, reason stri
 				CASE WHEN a.provider = 'offline' THEN 'completed' ELSE 'requested' END,
 				CASE WHEN a.provider = 'offline' THEN 'manual' END
 			FROM payment_attempt a
-			WHERE a.order_id::text = $1 AND a.status = 'succeeded'
+			WHERE a.order_id = $1 AND a.status = 'succeeded' AND a.captured_minor > 0
 				AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.attempt_id = a.id)
 			ORDER BY a.created_at LIMIT 1
 			RETURNING status = 'completed'`, orderID, "RF-"+hex.EncodeToString(b)).Scan(&settled)
@@ -148,11 +180,15 @@ func RequestRefund(ctx context.Context, db dbx.DB, staffID, orderID, reason stri
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE ticket SET status = CASE WHEN $2 THEN 'void' ELSE 'refund_pending' END
-			WHERE order_id::text = $1`, orderID, settled); err != nil {
+			WHERE order_id = $1 AND status = 'valid'`, orderID, settled); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE download_grant SET revoked_at = now()
+			WHERE order_id = $1 AND revoked_at IS NULL`, orderID); err != nil {
 			return err
 		}
 		// From approval on, the money is accounted to the refund, not to sales.
-		if _, err := tx.Exec(ctx, `UPDATE ticket_order SET status = 'refunded' WHERE id::text = $1`, orderID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE ticket_order SET status = 'refunded' WHERE id = $1`, orderID); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Staff(staffID), "order.refund_requested", "order", orderID, reason, nil)

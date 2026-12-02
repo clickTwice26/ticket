@@ -167,18 +167,26 @@ func TestQueryAndCompleteMapStatuses(t *testing.T) {
 			t.Errorf("%s: %+v %v", c.trx, res, err)
 		}
 	}
-	f.script("/transaction-status", 200, `{"status_code":"2001","status":"failed","message":"Transaction not found in system"}`)
+	f.script("/transaction-status", 200, `{"status_code":"2001","status":"failed","message":"Transaction not found in system","data":[]}`)
 	if res, err := g.Query(ctx, "KC-1"); err != nil || res.Status != payments.Pending {
-		t.Fatalf("not found: %+v %v", res, err)
+		t.Fatalf("not found with array data: %+v %v", res, err)
 	}
 	f.script("/transaction-status", 200, `{"status_code":"4001","message":"Invalid merchant"}`)
 	var apiErr *APIError
 	if _, err := g.Query(ctx, "KC-1"); !errors.As(err, &apiErr) {
 		t.Fatalf("api error: %v", err)
 	}
+	f.script("/transaction-status", 200, statusBody("success", "", "3100.00"))
+	if _, err := g.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("missing trx_id: %v", err)
+	}
 	f.script("/transaction-status", 200, statusBody("success", "TRX1", "31.000"))
 	if _, err := g.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("bad amount: %v", err)
+	}
+	f.script("/transaction-status", 200, `{"status_code":"200","data":[]}`)
+	if _, err := g.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("bad shape: %v", err)
 	}
 	f.script("/transaction-status", 200, `<html>maintenance</html>`)
 	if _, err := g.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) {
@@ -186,6 +194,11 @@ func TestQueryAndCompleteMapStatuses(t *testing.T) {
 	}
 	if _, err := g.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) { // 502: no reply scripted
 		t.Fatalf("502: %v", err)
+	}
+	// Bad base URL returns ErrUnknown instead of panicking.
+	badURL := New(Config{BaseURL: "://bad-url"}, HTTPClient())
+	if _, err := badURL.Query(ctx, "KC-1"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("bad base url: %v", err)
 	}
 }
 

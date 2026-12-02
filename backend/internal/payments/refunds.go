@@ -31,7 +31,7 @@ func (s *Service) ProcessRefunds(ctx context.Context, limit int) (int, error) {
 			ORDER BY r.next_try_at LIMIT $2 FOR UPDATE OF r SKIP LOCKED
 		)
 		UPDATE refund r SET status = 'pending', tries = r.tries + 1, updated_at = now(),
-			next_try_at = now() + least(make_interval(mins => power(2, r.tries)::int), make_interval(secs => $3))
+			next_try_at = now() + least(make_interval(mins => power(2, least(r.tries + 1, 10))::int), make_interval(secs => $3))
 		FROM claimed, payment_attempt a
 		WHERE r.id = claimed.id AND a.id = r.attempt_id
 		RETURNING r.id::text, r.refund_ref, r.amount_minor, r.currency, r.reason, a.provider_ref, a.provider_trx_id`,

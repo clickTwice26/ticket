@@ -57,7 +57,7 @@ func Document(ctx context.Context, db dbx.DB, ticketID string) (File, error) {
 		FROM ticket t
 		JOIN ticket_order o ON o.id = t.order_id
 		JOIN ticket_document d ON d.ticket_id = t.id AND d.version = t.credential_version
-		WHERE t.id = $1`, ticketID)
+		WHERE t.id = $1 AND t.status IN ('valid', 'used')`, ticketID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return File{}, ErrNotFound
 	}

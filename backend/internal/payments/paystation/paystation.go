@@ -71,7 +71,10 @@ type envelope struct {
 
 // call posts a form and decodes a response whose status_code is "200".
 func (g *Gateway) call(ctx context.Context, path string, form url.Values, header map[string]string, out any) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.BaseURL+path, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.BaseURL+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrUnknown, path, err)
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	for k, v := range header {
@@ -80,8 +83,10 @@ func (g *Gateway) call(ctx context.Context, path string, form url.Values, header
 	resp, err := g.http.Do(req)
 	if err != nil {
 		var uerr *url.Error
-		errors.As(err, &uerr)
-		return fmt.Errorf("%w: %s: %v", ErrUnknown, path, uerr.Err)
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return fmt.Errorf("%w: %s: %v", ErrUnknown, path, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -89,11 +94,14 @@ func (g *Gateway) call(ctx context.Context, path string, form url.Values, header
 		return fmt.Errorf("%w: %s: HTTP %d", ErrUnknown, path, resp.StatusCode)
 	}
 	var env envelope
-	if json.Unmarshal(data, &env) != nil || json.Unmarshal(data, out) != nil {
+	if json.Unmarshal(data, &env) != nil {
 		return fmt.Errorf("%w: %s: unreadable response", ErrUnknown, path)
 	}
 	if env.StatusCode != "200" {
 		return &APIError{Code: env.StatusCode, Message: env.Message}
+	}
+	if json.Unmarshal(data, out) != nil {
+		return fmt.Errorf("%w: %s: unexpected response shape", ErrUnknown, path)
 	}
 	return nil
 }
@@ -197,6 +205,9 @@ func (g *Gateway) Query(ctx context.Context, ref string) (payments.Result, error
 	res := payments.Result{ProviderRef: ref, TrxID: d.TrxID, Currency: "BDT", MerchantRef: d.InvoiceNumber}
 	switch strings.ToLower(d.TrxStatus) {
 	case "success", "successful":
+		if d.TrxID == "" {
+			return payments.Result{}, fmt.Errorf("%w: missing trx_id", ErrUnknown)
+		}
 		res.Status = payments.Succeeded
 		amount, err := payments.ParseAmount(d.PaymentAmount)
 		if err != nil {

@@ -71,6 +71,12 @@ func (f *fakeBkash) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.requests = append(f.requests, request{r.URL.Path, r.Header.Clone(), body})
 	switch r.URL.Path {
 	case "/auth/grant-token", "/auth/refresh-token":
+		if q := f.replies[r.URL.Path]; len(q) > 0 {
+			f.replies[r.URL.Path] = q[1:]
+			w.WriteHeader(q[0].status)
+			fmt.Fprint(w, q[0].body)
+			return
+		}
 		if f.tokenFail != "" {
 			fmt.Fprint(w, f.tokenFail)
 			return
@@ -158,6 +164,14 @@ func TestTokenRefreshesThenRegrants(t *testing.T) {
 	_, _ = h.pool.Exec(ctx, `UPDATE gateway_token SET access_expires_at = now(), refresh_expires_at = now()`)
 	if _, err := h.g.token(ctx); err != nil || h.f.grants != 2 {
 		t.Fatalf("regrant: %v grants=%d", err, h.f.grants)
+	}
+	// If bKash rejects a stored refresh token with an APIError, fall back to grant-token.
+	_, _ = h.pool.Exec(ctx, `UPDATE gateway_token SET access_expires_at = now()`)
+	h.f.mu.Lock()
+	h.f.replies["/auth/refresh-token"] = []reply{{400, `{"statusCode":"2001","statusMessage":"Invalid refresh token"}`}}
+	h.f.mu.Unlock()
+	if _, err := h.g.token(ctx); err != nil || h.f.grants != 3 {
+		t.Fatalf("refresh fallback to grant: %v grants=%d", err, h.f.grants)
 	}
 }
 
@@ -289,10 +303,24 @@ func TestCompleteExecutesOnceAndFallsBackToQuery(t *testing.T) {
 		t.Fatalf("unknown: %v", err)
 	}
 
-	// A Completed answer with an unreadable amount is not trusted.
-	h.f.script("/payment/execute", 200, `{"transactionStatus":"Completed","amount":"31.000"}`)
+	// A Completed answer with an unreadable amount or missing trxId is not trusted.
+	h.f.script("/payment/execute", 200, `{"trxId":"TRX1","transactionStatus":"Completed","amount":"31.000"}`)
 	if _, err := h.g.Complete(ctx, "P1"); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("bad amount: %v", err)
+	}
+	h.f.script("/payment/execute", 200, `{"transactionStatus":"Completed","amount":"3100.00"}`)
+	if _, err := h.g.Complete(ctx, "P1"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("missing trxId: %v", err)
+	}
+	// Both merchantInvoiceNumber and merchantInvoice populated must not concatenate.
+	h.f.script("/payment/execute", 200, `{"paymentId":"P1","trxId":"TRX1","transactionStatus":"Completed","amount":"3100.00","currency":"BDT","merchantInvoiceNumber":"KC-1","merchantInvoice":"KC-1"}`)
+	if res, err := h.g.Complete(ctx, "P1"); err != nil || res.MerchantRef != "KC-1" {
+		t.Fatalf("dual invoice fields: %+v %v", res, err)
+	}
+	// Bad base URL returns ErrUnknown instead of panicking.
+	badURL := New(Config{BaseURL: "://bad-url"}, h.pool, HTTPClient())
+	if err := badURL.call(ctx, "/x", false, nil, &paymentResponse{}); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("bad base url: %v", err)
 	}
 }
 

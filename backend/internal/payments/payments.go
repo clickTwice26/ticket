@@ -19,6 +19,9 @@ var (
 	// ErrHoldEnded means the order is not held, or too little hold time is
 	// left to finish paying.
 	ErrHoldEnded = errors.New("the hold has ended or is about to end")
+	// ErrCheckoutInProgress means another checkout call is currently starting
+	// a gateway session for this order.
+	ErrCheckoutInProgress = errors.New("payment is already starting")
 	// ErrGatewayUnavailable means the provider could not open a session.
 	ErrGatewayUnavailable = errors.New("payment provider unavailable")
 	// ErrUnknownPayment means a return redirect names no attempt of ours.
@@ -112,12 +115,17 @@ func (s *Service) Checkout(ctx context.Context, buyerID, orderRef string) (strin
 		if cur.Status != "held" || cur.Left < MinCheckoutTime.Seconds() {
 			return ErrHoldEnded
 		}
-		var url string
-		err = tx.QueryRow(ctx, `SELECT redirect_url FROM payment_attempt
-			WHERE order_id = $1 AND provider = $2 AND status = 'pending' AND redirect_url IS NOT NULL
-			ORDER BY created_at DESC LIMIT 1`, o.ID, s.Gateway.Provider()).Scan(&url)
+		var openStatus string
+		var url *string
+		err = tx.QueryRow(ctx, `SELECT status, redirect_url FROM payment_attempt
+			WHERE order_id = $1 AND provider = $2
+				AND (status = 'starting' OR (status = 'pending' AND redirect_url IS NOT NULL))
+			ORDER BY created_at DESC LIMIT 1`, o.ID, s.Gateway.Provider()).Scan(&openStatus, &url)
 		if err == nil {
-			resume = &url
+			if openStatus == "starting" {
+				return ErrCheckoutInProgress
+			}
+			resume = url
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -353,12 +361,23 @@ func (s *Service) Reconcile(ctx context.Context, idle time.Duration, limit int) 
 	if err != nil {
 		return 0, err
 	}
-	for i, row := range ids {
+	var (
+		ok   int
+		errs []error
+	)
+	for _, row := range ids {
 		if err := s.reconcileOne(ctx, row.ID); err != nil {
-			return i, err
+			errs = append(errs, err)
+			continue
 		}
+		ok++
 	}
-	return len(ids), nil
+	return ok, errors.Join(errs...)
+}
+
+func (s *Service) touch(ctx context.Context, attemptID string) error {
+	_, err := s.DB.Exec(ctx, `UPDATE payment_attempt SET updated_at = now() WHERE id = $1`, attemptID)
+	return err
 }
 
 func (s *Service) reconcileOne(ctx context.Context, id string) error {
@@ -373,7 +392,10 @@ func (s *Service) reconcileOne(ctx context.Context, id string) error {
 	}
 	res, err := s.Gateway.Query(ctx, *a.ProviderRef)
 	if err != nil {
-		return event(ctx, s.DB, a.ID, "unknown", map[string]any{"error": err.Error()})
+		if evErr := event(ctx, s.DB, a.ID, "unknown", map[string]any{"error": err.Error()}); evErr != nil {
+			return evErr
+		}
+		return s.touch(ctx, a.ID)
 	}
 	switch {
 	case res.Status == Succeeded || res.Status == Failed:
@@ -395,5 +417,5 @@ func (s *Service) reconcileOne(ctx context.Context, id string) error {
 			return s.close(ctx, a.ID, "abandoned", "not_captured_hold_ended", nil)
 		}
 	}
-	return nil
+	return s.touch(ctx, a.ID)
 }

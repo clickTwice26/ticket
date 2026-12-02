@@ -274,6 +274,47 @@ func TestPendingResultSettlesLater(t *testing.T) {
 	e.assertBooks()
 }
 
+func TestReconcileBacksOffOpenAttemptsAndContinuesOnErrors(t *testing.T) {
+	e := setup(t)
+	buyer, ref := e.reserve()
+	e.checkout(buyer, ref)
+	// Backdate updated_at so Reconcile picks it up with idle=1m.
+	_, _ = e.pool.Exec(ctx, `UPDATE payment_attempt SET updated_at = now() - interval '5 minutes'`)
+	// First pass: still pending -> touched, so an immediate second pass does not re-query it.
+	if n, err := e.svc.Reconcile(ctx, time.Minute, 10); err != nil || n != 1 {
+		t.Fatalf("first reconcile: n=%d err=%v", n, err)
+	}
+	if n, err := e.svc.Reconcile(ctx, time.Minute, 10); err != nil || n != 0 {
+		t.Fatalf("immediate second reconcile should skip touched attempt: n=%d err=%v", n, err)
+	}
+	// On a gateway Query error, attempt is also touched so it backs off by idle.
+	_, _ = e.pool.Exec(ctx, `UPDATE payment_attempt SET updated_at = now() - interval '5 minutes'`)
+	e.gw.FailNext("query", errors.New("timeout"))
+	if n, err := e.svc.Reconcile(ctx, time.Minute, 10); err != nil || n != 1 {
+		t.Fatalf("error reconcile: n=%d err=%v", n, err)
+	}
+	if n, err := e.svc.Reconcile(ctx, time.Minute, 10); err != nil || n != 0 {
+		t.Fatalf("immediate reconcile after query error should back off: n=%d err=%v", n, err)
+	}
+	// If recording the unknown event fails, Reconcile reports the error and continues.
+	_, _ = e.pool.Exec(ctx, `UPDATE payment_attempt SET updated_at = now() - interval '5 minutes'`)
+	e.gw.FailNext("query", errors.New("timeout"))
+	faulty := *e.svc
+	faulty.DB = pgtest.NewFaulty(e.pool, 3)
+	if n, err := faulty.Reconcile(ctx, time.Minute, 10); err == nil || n != 0 {
+		t.Fatalf("faulty reconcile: n=%d err=%v", n, err)
+	}
+	// Starting checkout while another attempt is already 'starting' is refused.
+	buyer2, ref2 := e.reserve()
+	var oid2 string
+	_ = e.pool.QueryRow(ctx, `SELECT id::text FROM ticket_order WHERE public_ref = $1`, ref2).Scan(&oid2)
+	_, _ = e.pool.Exec(ctx, `INSERT INTO payment_attempt (merchant_ref, order_id, provider, amount_minor, currency, status)
+		VALUES ('KC-INFLIGHT', $1, 'fake', 310000, 'BDT', 'starting')`, oid2)
+	if _, err := e.svc.Checkout(ctx, buyer2, ref2); !errors.Is(err, payments.ErrCheckoutInProgress) {
+		t.Fatalf("concurrent starting checkout: %v", err)
+	}
+}
+
 // Sandbox scenario: the buyer returns after the hold expired. bKash-style
 // gateways capture only on Complete, so no money is taken at all.
 func TestStaleHoldIsNeverCaptured(t *testing.T) {
@@ -329,6 +370,22 @@ func TestLatePaymentIsRefunded(t *testing.T) {
 	_ = e.pool.QueryRow(ctx, `SELECT reason FROM refund`).Scan(&reason)
 	if reason != "late_payment" {
 		t.Fatalf("reason %s", reason)
+	}
+}
+
+func TestProcessRefundsDoesNotOverflowAfterManyRetries(t *testing.T) {
+	e := setup(t)
+	buyer, ref := e.reserve()
+	e.svc.Gateway = &expiringGateway{Gateway: e.gw, pool: e.pool, ref: ref}
+	e.pay(e.checkout(buyer, ref), "approve")
+	if _, err := e.pool.Exec(ctx, `UPDATE refund SET tries = 31, next_try_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.svc.ProcessRefunds(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("ProcessRefunds after 31 tries = %d, %v", n, err)
+	}
+	if l := e.assertBooks(); l.RefundedMinor != 310000 || l.RefundOpenMinor != 0 {
+		t.Fatalf("ledger after high-retry refund %+v", l)
 	}
 }
 

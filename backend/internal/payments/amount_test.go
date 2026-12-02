@@ -13,7 +13,10 @@ func TestAmounts(t *testing.T) {
 			t.Errorf("ParseAmount(%s) = %d, %v", s, got, err)
 		}
 	}
-	for _, s := range []string{"x", "1.234", "1.x", ""} {
+	for _, s := range []string{
+		"x", "1.234", "1.x", "", "-0.50", "-1", "+1.00", "1.-2", "1.+2", "1.", ".50",
+		"99999999999999999999", "922337203685477580",
+	} {
 		if _, err := ParseAmount(s); err == nil {
 			t.Errorf("ParseAmount(%q) accepted", s)
 		}

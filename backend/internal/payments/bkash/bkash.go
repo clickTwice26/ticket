@@ -81,7 +81,10 @@ type envelope struct {
 
 func (g *Gateway) call(ctx context.Context, path string, authed bool, body, out any) error {
 	raw, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.BaseURL+path, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.BaseURL+path, bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrUnknown, path, err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if authed {
@@ -174,13 +177,22 @@ func (g *Gateway) token(ctx context.Context) (string, error) {
 			return err
 		}
 		var t tokenResponse
-		body := map[string]string{"app_key": g.cfg.AppKey, "app_secret": g.cfg.AppSecret}
-		path, refreshLife := "/auth/grant-token", "now() + interval '29 days'"
+		grantBody := map[string]string{"app_key": g.cfg.AppKey, "app_secret": g.cfg.AppSecret}
+		refreshLife := "now() + interval '29 days'"
 		if refresh != "" {
-			body["refresh_token"] = refresh
-			path, refreshLife = "/auth/refresh-token", "gateway_token.refresh_expires_at"
+			refreshBody := map[string]string{"app_key": g.cfg.AppKey, "app_secret": g.cfg.AppSecret, "refresh_token": refresh}
+			err = g.call(ctx, "/auth/refresh-token", false, refreshBody, &t)
+			var apiErr *APIError
+			if err == nil {
+				refreshLife = "gateway_token.refresh_expires_at"
+			} else if errors.As(err, &apiErr) {
+				// Refresh token was revoked or rejected by bKash; fall back to a fresh grant.
+				err = g.call(ctx, "/auth/grant-token", false, grantBody, &t)
+			}
+		} else {
+			err = g.call(ctx, "/auth/grant-token", false, grantBody, &t)
 		}
-		if err := g.call(ctx, path, false, body, &t); err != nil {
+		if err != nil {
 			return err
 		}
 		tok = t.IDToken
@@ -254,9 +266,16 @@ type paymentResponse struct {
 }
 
 func (p paymentResponse) result(ref string) (payments.Result, error) {
-	res := payments.Result{ProviderRef: ref, TrxID: p.TrxID, Currency: p.Currency, MerchantRef: p.InvoiceNumber + p.Invoice}
+	merchantRef := p.InvoiceNumber
+	if merchantRef == "" {
+		merchantRef = p.Invoice
+	}
+	res := payments.Result{ProviderRef: ref, TrxID: p.TrxID, Currency: p.Currency, MerchantRef: merchantRef}
 	switch {
 	case p.TransactionStatus == "Completed":
+		if p.TrxID == "" {
+			return payments.Result{}, fmt.Errorf("%w: missing trxId", ErrUnknown)
+		}
 		res.Status = payments.Succeeded
 		amount, err := payments.ParseAmount(p.Amount)
 		if err != nil {

@@ -54,10 +54,11 @@ exception that needs a reason, not a default. Today only the sign-in and invitat
 
 ## 2. Theme: Material, at an M3 tone
 
-The theme is Material (MUI's default blue/purple palette, Onest self-hosted through
-`@fontsource-variable/onest`), tuned to a **Material 3** tone in
-[`theme/theme.js`](../web/staff/theme/theme.js): a larger shape scale, tonal surfaces instead
-of grey hairlines, and pill controls.
+The theme is Material (Onest self-hosted through `@fontsource-variable/onest`) with two
+selectable palettes in [`theme/theme.js`](../web/staff/theme/theme.js) — **Kachim** (default,
+drawn from the turtle logo and event poster) and **Classic** (MUI's default blue/purple palette)
+— tuned to a **Material 3** tone: a larger shape scale, tonal surfaces instead of grey
+hairlines, and pill controls.
 
 **Why M3 rather than stock M2.** The staff app is tables and chips end to end. M2's 4px radius
 and 1px dividers give every one of those the same weight, so a page reads as a wall of boxes.
@@ -76,10 +77,11 @@ What that means in practice, all of it a **default** you can override per compon
 | Table head | Tinted background instead of a heavy rule; survives horizontal scroll |
 | Dialogs | Reclaim their margin below `sm`, so a phone dialog is not a 310px sliver |
 
-**Colour scheme.** The staff theme uses CSS variables with `colorSchemeSelector: 'class'`. Staff
-pick Light, Dark or System from the profile menu, or flip light/dark with the button beside it;
-the choice is saved in the browser. `InitColorSchemeScript` in the root layout applies it before
-first paint, so the static export does not flash.
+**Colour scheme and palette.** The staff theme uses CSS variables with `colorSchemeSelector: 'class'`
+and `defaultMode="system"`. Staff flip between light and dark with the `ThemeToggle` button in
+the app bar, and pick the colour palette (**Kachim** or **Classic**) from the `ProfileMenu` beside
+it; both choices are saved in the browser. `InitColorSchemeScript` in the root layout applies the
+colour scheme before first paint, so the static export does not flash.
 
 Nothing in `theme.js` hard-codes a colour: the tonal fills are `theme.alpha()` over palette
 keys (`tonal()` in that file), so they follow the palette in both schemes.

@@ -67,7 +67,9 @@ services inside the Compose network, so host ports never affect them.
 | `backend/cmd/api` | Public and staff API listeners (Unix sockets behind NGINX) |
 | `backend/cmd/worker` | Background jobs, run on separate worker hosts |
 | `backend/cmd/migrate` | `up`, `down` and `status` for the embedded Goose migrations |
-| `backend/internal/` | Shared packages: config, HTTP, PostgreSQL, Redis, test helpers |
+| `backend/cmd/publish` | Publishes `event.json` and versioned snapshots into `PUBLISH_DIR` |
+| `backend/cmd/staff` | Bootstrap CLI to invite the first staff member (`staff invite ...`) |
+| `backend/internal/` | Domain and infrastructure packages: config, HTTP, PostgreSQL, Redis, payments, tickets, staff |
 | `backend/migrations/` | Goose SQL migrations, embedded into the binaries |
 | `web/buyer`, `web/staff` | Next.js apps built with `output: 'export'` |
 | `api/openapi.yaml` | Versioned API contract shared by Go and both frontends |

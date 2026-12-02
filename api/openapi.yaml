@@ -1,23 +1,35 @@
 openapi: 3.1.0
 info:
   title: Kachim Comms ticketing API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Versioned contract shared by the Go API and both Next.js apps.
     The public (buyer) and staff (VPN-only) listeners serve separate route
     sets; a staff route is never reachable through the public listener.
-    Every response carries `Cache-Control: no-store`.
+    Every response carries `Cache-Control: no-store` and
+    `X-Content-Type-Options: nosniff`. All state-changing browser `POST`
+    routes require an exact `Origin` match and a session-bound `X-CSRF-Token`.
+    Payment provider callbacks (`/payments/return/{provider}` and
+    `/payments/notify/{provider}`) live at the buyer origin root outside `/api/v1`.
 servers:
   - url: /api/v1
 tags:
   - name: system
-    description: Served on both the public and the staff listener.
+    description: Served on both the public and the staff listener (outside session middleware).
+  - name: buyer
+    description: Served on the public buyer listener only.
+  - name: staff-auth
+    description: Staff sign-in and session routes on the VPN-only staff listener.
+  - name: gate
+    description: Gate scanner routes (`gate`, `organizer`) on the staff listener.
+  - name: ops
+    description: Organizer, finance, and support dashboard routes on the staff listener.
 paths:
   /health:
     get:
       tags: [system]
       operationId: getHealth
-      summary: Liveness. The process is up and serving HTTP.
+      summary: Liveness. The process is up and serving HTTP without touching PostgreSQL.
       responses:
         "200":
           description: Alive.
@@ -29,6 +41,7 @@ paths:
                 properties:
                   status: { const: ok }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+
   /ready:
     get:
       tags: [system]
@@ -58,7 +71,761 @@ paths:
                     type: array
                     items: { type: string, enum: [postgres, redis] }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+
+  /session:
+    get:
+      tags: [system, buyer, staff-auth]
+      operationId: getSession
+      summary: Ensure a session cookie (`kc_buyer` or `kc_staff`) and return its CSRF token.
+      responses:
+        "200":
+          description: Session CSRF token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrf_token]
+                properties:
+                  csrf_token: { type: string }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /events/{slug}/availability:
+    get:
+      tags: [buyer]
+      operationId: getEventAvailability
+      summary: Live sale state and remaining capacity for a published event.
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: Current availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, remaining, server_time, opens_at, closes_at]
+                properties:
+                  state: { type: string, enum: [not_open, on_sale, reserved, sold_out, closed] }
+                  remaining: { type: integer }
+                  server_time: { type: string, format: date-time }
+                  opens_at: { type: string, format: date-time }
+                  closes_at: { type: string, format: date-time }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events/{slug}/quote:
+    get:
+      tags: [buyer]
+      operationId: getEventQuote
+      summary: Server-computed price quote for a ticket quantity.
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - name: quantity
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Price breakdown in minor units.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [quantity, unit_price_minor, unit_fee_minor, subtotal_minor, fees_minor, total_minor, currency]
+                properties:
+                  quantity: { type: integer }
+                  unit_price_minor: { type: integer }
+                  unit_fee_minor: { type: integer }
+                  subtotal_minor: { type: integer }
+                  fees_minor: { type: integer }
+                  total_minor: { type: integer }
+                  currency: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /orders:
+    post:
+      tags: [buyer]
+      operationId: createOrder
+      summary: Reserve tickets on hold for the current buyer session.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, quantity, name, email, phone, age]
+              properties:
+                event: { type: string }
+                quantity: { type: integer, minimum: 1 }
+                name: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                age: { type: integer, minimum: 0, maximum: 120 }
+      responses:
+        "200": { description: Replayed idempotent reservation., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "201": { description: New hold created., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /orders/{ref}:
+    get:
+      tags: [buyer]
+      operationId: getBuyerOrder
+      summary: Get an order owned by this buyer session, including timeline, tickets, and delivery status.
+      parameters:
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "200": { description: Order state., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /orders/{ref}/cancel:
+    post:
+      tags: [buyer]
+      operationId: cancelBuyerOrder
+      summary: Release an active hold owned by this buyer session.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "200": { description: Cancelled order state., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /orders/{ref}/checkout:
+    post:
+      tags: [buyer]
+      operationId: startCheckout
+      summary: Start or resume a payment gateway checkout session and return its redirect URL.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "200":
+          description: Gateway checkout URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect_url]
+                properties:
+                  redirect_url: { type: string, format: uri }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /orders/{ref}/resend:
+    post:
+      tags: [buyer]
+      operationId: resendBuyerTickets
+      summary: Queue ticket email and SMS delivery again for a paid order (subject to cooldown).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "202":
+          description: Resend queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: queued }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /tickets/{id}/pdf:
+    get:
+      tags: [buyer]
+      operationId: downloadTicketPDF
+      summary: Download one rendered ticket PDF belonging to an order visible to this buyer session.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Ticket PDF document.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /pickup/exchange:
+    post:
+      tags: [buyer]
+      operationId: exchangePickupSecret
+      summary: Redeem an SMS pickup secret, bind the order to the buyer session, and rotate session/CSRF tokens.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secret]
+              properties:
+                secret: { type: string }
+      responses:
+        "200":
+          description: Pickup redeemed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [order_ref]
+                properties:
+                  order_ref: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pickup:
+    get:
+      tags: [buyer]
+      operationId: listPickupOrders
+      summary: List orders unlocked via redeemed pickup links in this buyer session.
+      responses:
+        "200":
+          description: Pickup orders and downloadable ticket metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders]
+                properties:
+                  orders: { type: array, items: { type: object } }
+
+  /staff/login:
+    post:
+      tags: [staff-auth]
+      operationId: staffLogin
+      summary: Sign in with email and password (Argon2id), renewing session and CSRF tokens.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { description: Signed in., content: { application/json: { schema: { type: object, required: [staff], properties: { staff: { $ref: "#/components/schemas/Staff" } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /staff/invite/accept:
+    post:
+      tags: [staff-auth]
+      operationId: staffAcceptInvite
+      summary: Accept a one-time staff invitation link, set password, and start a staff session.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 12 }
+      responses:
+        "200": { description: Activated and signed in., content: { application/json: { schema: { type: object, required: [staff], properties: { staff: { $ref: "#/components/schemas/Staff" } } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /staff/logout:
+    post:
+      tags: [staff-auth]
+      operationId: staffLogout
+      summary: Destroy the current staff session.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200": { description: Signed out., content: { application/json: { schema: { type: object, required: [status], properties: { status: { const: signed_out } } } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /staff/me:
+    get:
+      tags: [staff-auth]
+      operationId: staffMe
+      summary: Return the authenticated staff member and configured events.
+      responses:
+        "200":
+          description: Current staff identity and events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [staff, events]
+                properties:
+                  staff: { $ref: "#/components/schemas/Staff" }
+                  events: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /ops/events/{slug}/my-gates:
+    get:
+      tags: [gate]
+      operationId: listMyGates
+      summary: Gates the current staff member is allowed to scan at (`gate`, `organizer`).
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Assigned gates., content: { application/json: { schema: { type: object, required: [gates], properties: { gates: { type: array, items: { type: object } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admissions:
+    post:
+      tags: [gate]
+      operationId: admitTicket
+      summary: Decide a ticket scan (QR URL or typed fallback code), idempotent by `(device_id, request_id)`.
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gate_id, device_id, request_id]
+              properties:
+                gate_id: { type: string, format: uuid }
+                device_id: { type: string }
+                request_id: { type: string }
+                qr: { type: string }
+                code: { type: string }
+      responses:
+        "200":
+          description: Admission verdict.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome, message, replay, ticket, order_ref, decided_at]
+                properties:
+                  outcome: { type: string, enum: [admitted, already_used, unknown, wrong_event, void, not_open, closed] }
+                  message: { type: string }
+                  replay: { type: boolean }
+                  ticket: { type: string }
+                  order_ref: { type: string }
+                  holder_name: { type: string }
+                  holder_age: { type: integer }
+                  first_gate: { type: string }
+                  first_at: { type: string, format: date-time }
+                  decided_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/events/{slug}/summary:
+    get:
+      tags: [ops]
+      operationId: getEventSummary
+      summary: Live sales, admission, and delivery summary (`organizer`, `finance`, `support`).
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Event summary and gate counts., content: { application/json: { schema: { type: object, required: [summary, gates] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /ops/orders:
+    get:
+      tags: [ops]
+      operationId: searchOrders
+      summary: Search orders by ref, email, phone, or name (`organizer`, `finance`, `support`; masked for `support`).
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Matching orders., content: { application/json: { schema: { type: object, required: [orders], properties: { orders: { type: array, items: { type: object } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /ops/orders/{ref}:
+    get:
+      tags: [ops]
+      operationId: getOpsOrderDetail
+      summary: Full order detail with tickets, payment attempts, refunds, and audit history.
+      parameters:
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "200": { description: Order detail., content: { application/json: { schema: { type: object, required: [order, tickets, attempts, refunds, history] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /ops/events/{slug}/offline-sales:
+    post:
+      tags: [ops]
+      operationId: recordOfflineSale
+      summary: Record a paid offline desk sale (cash, bank, or bKash) and issue tickets (`organizer`, `finance`, `support`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity, name, email, phone, age, method]
+              properties:
+                quantity: { type: integer, minimum: 1 }
+                name: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                age: { type: integer, minimum: 0, maximum: 120 }
+                method: { type: string, enum: [cash, bank, bkash] }
+                reference: { type: string }
+      responses:
+        "200": { description: Replayed offline sale., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "201": { description: New offline sale recorded., content: { application/json: { schema: { $ref: "#/components/schemas/BuyerOrder" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/orders/{ref}/resend:
+    post:
+      tags: [ops]
+      operationId: opsResendOrder
+      summary: Resend ticket email and SMS for a paid order (`organizer`, `support`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/OrderRef"
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /ops/orders/{ref}/refund:
+    post:
+      tags: [ops]
+      operationId: opsRefundOrder
+      summary: Approve a full refund for a paid order (`organizer`, `finance`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/OrderRef"
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/tickets/{id}/reissue:
+    post:
+      tags: [ops]
+      operationId: opsReissueTicket
+      summary: Replace QR/fallback credentials for an unused ticket and re-deliver (`organizer`, `support`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/ID"
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/tickets/{id}/void:
+    post:
+      tags: [ops]
+      operationId: opsVoidTicket
+      summary: Void an unused ticket (`organizer`, `support`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/ID"
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/finance:
+    get:
+      tags: [ops]
+      operationId: getFinance
+      summary: Financial ledger totals (including offline cash/bank/bKash) and exception queue (`organizer`, `finance`).
+      responses:
+        "200": { description: Ledger, balance check, and queue., content: { application/json: { schema: { type: object, required: [ledger, balanced, queue] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /ops/events/{slug}:
+    get:
+      tags: [ops]
+      operationId: getOpsEvent
+      summary: Read event details and tiers (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Event and tiers., content: { application/json: { schema: { type: object, required: [event, tiers] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [ops]
+      operationId: updateOpsEvent
+      summary: Update event details, pricing, limits, and sale windows (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/events/{slug}/capacity:
+    post:
+      tags: [ops]
+      operationId: setEventCapacity
+      summary: Resize event/tier capacity and redistribute free places across shards (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [capacity]
+              properties:
+                capacity: { type: integer, minimum: 0 }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /ops/events/{slug}/publish:
+    post:
+      tags: [ops]
+      operationId: publishEvent
+      summary: Publish `event.json` and versioned snapshot to the buyer web root (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: Published revision metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, published_at]
+                properties:
+                  revision: { type: integer }
+                  published_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /ops/events/{slug}/gates:
+    get:
+      tags: [ops]
+      operationId: listEventGates
+      summary: List an event's gates and assigned staff (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200": { description: Event gates., content: { application/json: { schema: { type: object, required: [gates] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [ops]
+      operationId: addEventGate
+      summary: Create a gate for an event (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201": { description: Gate created., content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: string, format: uuid } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/gates/{id}/assign:
+    post:
+      tags: [ops]
+      operationId: assignGateStaff
+      summary: Assign a staff member to scan at a gate (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [staff_id]
+              properties:
+                staff_id: { type: string, format: uuid }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /ops/staff:
+    get:
+      tags: [ops]
+      operationId: listStaff
+      summary: List all staff accounts (`organizer`).
+      responses:
+        "200": { description: Staff list., content: { application/json: { schema: { type: object, required: [staff], properties: { staff: { type: array, items: { $ref: "#/components/schemas/Staff" } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /ops/staff/invite:
+    post:
+      tags: [ops]
+      operationId: inviteStaff
+      summary: Create or refresh a 72-hour one-time staff invitation URL (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, role]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                role: { type: string, enum: [organizer, finance, support, gate] }
+      responses:
+        "201": { description: One-time invitation URL., content: { application/json: { schema: { type: object, required: [invite_url], properties: { invite_url: { type: string, format: uri } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/staff/{id}/disable:
+    post:
+      tags: [ops]
+      operationId: disableStaff
+      summary: Disable a staff account, revoke open invites, and bump `session_epoch` (`organizer`).
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/ID"
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "200": { $ref: "#/components/responses/Done" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /ops/audit:
+    get:
+      tags: [ops]
+      operationId: getAuditLog
+      summary: Recent 200 append-only audit events (`organizer`).
+      responses:
+        "200": { description: Audit entries., content: { application/json: { schema: { type: object, required: [entries], properties: { entries: { type: array, items: { type: object } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
 components:
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string }
+    OrderRef:
+      name: ref
+      in: path
+      required: true
+      schema: { type: string }
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 100 }
+  requestBodies:
+    Reason:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            properties:
+              reason: { type: string, minLength: 1 }
   schemas:
     Error:
       type: object
@@ -74,9 +841,66 @@ components:
             message:
               type: string
               description: Short human-readable text, safe to show.
+            fields:
+              type: object
+              additionalProperties: { type: string }
+    Staff:
+      type: object
+      required: [id, email, name, role, status]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { type: string, enum: [organizer, finance, support, gate] }
+        status: { type: string, enum: [invited, active, disabled] }
+    BuyerOrder:
+      type: object
+      required: [ref, status, event, quantity, unit_price_minor, unit_fee_minor, total_minor, currency, purchaser, created_at, expires_at, server_time]
+      properties:
+        ref: { type: string }
+        status: { type: string, enum: [held, expired, cancelled, paid, refunded] }
+        event: { type: object }
+        quantity: { type: integer }
+        unit_price_minor: { type: integer }
+        unit_fee_minor: { type: integer }
+        total_minor: { type: integer }
+        currency: { type: string }
+        purchaser: { type: object }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        server_time: { type: string, format: date-time }
   responses:
+    Done:
+      description: Operation succeeded.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: { const: done }
+    Error:
+      description: Service error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BadRequest:
+      description: Malformed request or header.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Staff session missing, expired, or revoked.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Bad Origin, bad CSRF token, or role not permitted.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     NotFound:
-      description: Unknown API route.
+      description: Unknown API route or resource.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -85,6 +909,24 @@ components:
       headers:
         Allow:
           schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: State conflict (sold out, active hold, already admitted, replay conflict, etc.).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: Input validation failed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Rate limit exceeded; retry after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
